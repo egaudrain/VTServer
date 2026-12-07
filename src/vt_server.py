@@ -131,6 +131,7 @@ class VTServer(socketserver.ThreadingTCPServer):
     def server_activate(self):
         super().server_activate()
 
+        vt_server_brain.init_brain()
         # Instanciating the janitor for periodic 400s check
         vt_server_brain.JOB_JANITOR = vt_server_brain.Janitor(400)
 
@@ -169,8 +170,6 @@ def main():
     discover_modules()
 
     server = VTServer((config['host'], config['port']), VTHandler)
-
-    vt_server_brain.init_brain()
 
     try:
         vsl.LOG.info("At your service...")

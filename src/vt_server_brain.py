@@ -46,7 +46,8 @@ import vt_server_common_tools as vsct
 import vt_server_modules as vsm
 
 import os, datetime, pickle, copy, traceback
-from multiprocessing import Process, Manager, active_children
+# from multiprocessing import Process, Manager, active_children
+import multiprocessing as mp
 from threading import Event, Thread
 import subprocess
 from enum import IntEnum
@@ -54,15 +55,27 @@ from enum import IntEnum
 import soundfile as sf
 import numpy as np
 
+JOBS = None
+CTX = None
+
+def get_mp_context():
+    if "forkserver" in mp.get_all_start_methods():
+        return mp.get_context("forkserver")
+    return mp.get_context()  # Falls back to OS default (e.g., 'spawn' on Windows)
+
 def init_brain():
-    global manager, JOBS, N_REQUESTS, SUPPORTED_SOUND_EXTENSIONS
+    global CTX, JOBS, N_REQUESTS, SUPPORTED_SOUND_EXTENSIONS
 
-    manager = Manager()
-    #: This is the list of current jobs (actually a managed dict).
-    JOBS = manager.dict()
-    N_REQUESTS = 0 # This is just for information purposes.
+    if CTX is None:
+        CTX = get_mp_context()
 
-    SUPPORTED_SOUND_EXTENSIONS = [x.lower() for x in sf.available_formats().keys()]
+    if JOBS is None:
+        manager = CTX.Manager()
+        #: This is the list of current jobs (actually a managed dict).
+        JOBS = manager.dict()
+        N_REQUESTS = 0 # This is just for information purposes.
+
+        SUPPORTED_SOUND_EXTENSIONS = [x.lower() for x in sf.available_formats().keys()]
 
 class Janitor():
     """
@@ -173,7 +186,7 @@ def process(req, force_sync=False):
     :type req: dict
     """
 
-    global N_REQUESTS
+    global N_REQUESTS, CTX, JOBS
     N_REQUESTS += 1
 
     if 'mode' not in req:
@@ -289,7 +302,7 @@ def process(req, force_sync=False):
         else:
             proc_target = process_async
 
-        p = Process(target=proc_target, args=(req, h, out_filename))
+        p = CTX.Process(target=proc_target, args=(req, h, out_filename))
 
         p.start()
 
@@ -372,6 +385,8 @@ def process_async(req, h, out_filename):
             file is accessed, the cache expiration is updated with the time-delta.
 
     """
+
+    global CTX, JOBS
 
     vsl.LOG.debug("[%s] Processing request %s." % (h, repr(req)))
 
