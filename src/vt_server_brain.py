@@ -71,7 +71,6 @@ def get_mp_context():
 @dataclass
 class BrainState:
     ctx: BaseContext
-    manager: object
     jobs: DictProxy
     n_requests: ValueProxy
     lock: MpLock
@@ -82,7 +81,6 @@ class BrainState:
         manager = ctx.Manager()
         return cls(
             ctx=ctx,
-            manager=manager,
             jobs=manager.dict(),
             n_requests=manager.Value("i", 0),
             lock=ctx.Lock(),
