@@ -441,7 +441,7 @@ def process_async(JOBS, MODULES, req, h, out_filename):
         vsl.LOG.debug("[%s] Doing module '%s'" % (h, m['module']))
         if m['module'] in MODULES:
             try:
-                f = process_module(f, m, req['format'], req['cache'])
+                f = process_module(MODULES, f, m, req['format'], req['cache'])
                 vsl.LOG.debug("[%s] Done with module '%s'" % (h, m['module']))
 
             except Exception as err:
@@ -732,7 +732,7 @@ def multi_process_async(JOBS, MODULES, req, h, out_filename):
         vsl.LOG.debug("[%s] Multi-job is done!" % (h))
 
 
-def process_module(f, m, format, cache=None):
+def process_module(MODULES, f, m, format, cache=None):
     """
     Applying a single module and managing the job-file.
 
@@ -780,12 +780,12 @@ def process_module(f, m, format, cache=None):
         # Calling the right module
         source_files = list()
 
-        if vsm.MODULES[m['module']].type == 'modifier':
-            o = vsm.MODULES[m['module']](f, m, cache_filename)
+        if MODULES[m['module']].type == 'modifier':
+            o = MODULES[m['module']](f, m, cache_filename)
             source_files = [f]
 
-        elif vsm.MODULES[m['module']].type == 'generator':
-            o, sources_files = vsm.MODULES[m['module']](f, m, cache_filename)
+        elif MODULES[m['module']].type == 'generator':
+            o, sources_files = MODULES[m['module']](f, m, cache_filename)
             if sources_files is None:
                 sources_files = []
 

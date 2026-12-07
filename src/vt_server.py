@@ -129,7 +129,6 @@ class VTHandler(socketserver.StreamRequestHandler):
 class VTServer(socketserver.ThreadingTCPServer):
 
     def server_activate(self):
-        super().server_activate()
 
         discover_modules()
         self.MODULES = vsm.MODULES
@@ -139,7 +138,10 @@ class VTServer(socketserver.ThreadingTCPServer):
         # Instanciating the janitor for periodic 400s check
         vt_server_brain.JOB_JANITOR = vt_server_brain.Janitor(self.JOBS, 400)
 
+        super().server_activate()
+
         vsl.LOG.info("Running VTServer version {} on {}:{}.".format(__version__, self.server_address[0], self.server_address[1]))
+
 
     def server_close(self):
         print('\nTerminating.')
