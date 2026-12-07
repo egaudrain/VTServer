@@ -365,11 +365,11 @@ def cast_outfile(brain, f, out_filename, req, h):
         except Exception as err:
             err_msg = "Symlinking '%s' to '%s' failed with error: %s, %s" % (f, out_filename, err, err.output.decode('utf-8'))
             with brain.lock:
-                j = JOBS[h]
+                j = brain.jobs[h]
                 j['out'] = 'error'
                 j['details'] = err_msg
                 j['finished'] = True
-                JOBS[h] = j
+                brain.jobs[h] = j
             vsl.LOG.critical(err_msg)
             return False
     else:
@@ -380,11 +380,11 @@ def cast_outfile(brain, f, out_filename, req, h):
             except Exception as err:
                 err_msg = "Encoding of '%s' to format '%s' failed with error: %s, %s" % (f, req['format'], err, err.output.decode('utf-8'))
                 with brain.lock:
-                    j = JOBS[h]
+                    j = brain.jobs[h]
                     j['out'] = 'error'
                     j['details'] = err_msg
                     j['finished'] = True
-                    JOBS[h] = j
+                    brain.jobs[h] = j
                 vsl.LOG.critical(err_msg)
                 return False
         else:
@@ -656,13 +656,35 @@ def process_module(brain, f, m, format, cache=None):
     hm = vsct.signature((os.path.abspath(f), m))
     hm_job = m['module']+'/'+hm
 
-    if hm in brain.jobs:
-        j = brain.jobs[hm_job]
-        if not j['finished']:
-            j['lock'].wait(5)
-    else:
-        j = {'finished': False, 'started_at': datetime.datetime.now(), 'lock': brain.ctx.Event()}
-        brain.jobs[hm_job] = j
+    with brain.lock:
+        if hm_job in brain.jobs:
+            j = brain.jobs[hm_job]
+            already_exists = True
+        else:
+            j = {
+                'finished': False,
+                'started_at': datetime.datetime.now(),
+                'pid': os.getpid(),
+            }
+            brain.jobs[hm_job] = j
+            already_exists = False
+
+    if already_exists and not j.get('finished'):
+        deadline = time.monotonic() + 10.0 # We wait up to 10s
+        while time.monotonic() < deadline:
+            with brain.lock:
+                current = brain.jobs.get(hm_job)
+            if not current or current.get('finished'):
+                break
+            time.sleep(0.01)
+
+    # if hm_job in brain.jobs:
+    #     j = brain.jobs[hm_job]
+    #     if not j['finished']:
+    #         j['lock'].wait(5)
+    # else:
+    #     j = {'finished': False, 'started_at': datetime.datetime.now(), 'lock': brain.ctx.Event()}
+    #     brain.jobs[hm_job] = j
 
     module_cache_path = os.path.join(os.path.abspath(vsc.CONFIG['cachefolder']), m['module'])
     if format=='mp3':
@@ -692,7 +714,7 @@ def process_module(brain, f, m, format, cache=None):
             else:
                 raise Exception("`file` is of type %s, which is not recognized (expecting list or dict)." % (type(m['file'])))
 
-            res = process(q, True)
+            res = process(brain, q, True)
 
             if res['out']=='ok':
                 m['file'] = res['details']
@@ -719,10 +741,10 @@ def process_module(brain, f, m, format, cache=None):
         f = o
 
     with brain.lock:
-        j = brain.job[hm_job]
+        j = brain.jobs[hm_job]
         j['lock'].set()
         j['finished'] = True
-        brain.job[hm_job] = j
+        brain.jobs[hm_job] = j
 
     return f
 
