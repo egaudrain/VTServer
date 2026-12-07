@@ -107,7 +107,7 @@ class VTHandler(socketserver.StreamRequestHandler):
             req = json.loads(self.data.decode('utf-8'))
             if req['action']=='status':
                 msg['out'] = 'ok'
-                msg['details'] = 'We have processed %d requests since startup and there are now %d jobs in the JOBS list.' % (self.server.N_REQUESTS, len(self.server.JOBS))
+                msg['details'] = 'We have processed %d requests since startup and there are now %d jobs in the JOBS list.' % (self.server.N_REQUESTS.value, len(self.server.JOBS))
                 vsl.LOG.debug("This is the status: {}.".format(msg['details']))
             elif req['action']=='process':
                 msg = vt_server_brain.process(self.server.JOBS, self.server.N_REQUESTS, req)

@@ -63,7 +63,7 @@ def get_mp_context():
     return mp.get_context()  # Falls back to OS default (e.g., 'spawn' on Windows)
 
 def init_brain():
-    global N_REQUESTS, SUPPORTED_SOUND_EXTENSIONS
+    global SUPPORTED_SOUND_EXTENSIONS
 
     CTX = get_mp_context()
 
@@ -188,7 +188,7 @@ def process(JOBS, N_REQUESTS, req, force_sync=False):
     :type req: dict
     """
 
-    N_REQUESTS += 1
+    N_REQUESTS.value += 1
 
     if 'mode' not in req:
         req['mode'] = 'async'
