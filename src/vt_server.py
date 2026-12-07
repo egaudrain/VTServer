@@ -120,6 +120,8 @@ class VTHandler(socketserver.StreamRequestHandler):
             msg['out'] = 'error'
             msg['details'] = traceback.format_exc()
 
+        vsl.LOG.debug("Response: {}.".format(json.dumps(msg)))
+
         msg_b = json.dumps(msg).encode('utf-8')+b"\n"
         #vsl.LOG.debug("Sending: {}".format(repr(msg_b)))
         self.wfile.write(msg_b)
