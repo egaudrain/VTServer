@@ -304,7 +304,7 @@ def process(JOBS, N_REQUESTS, MODULES, req, force_sync=False):
             proc_target = process_async
 
         CTX = get_mp_context()
-        p = CTX.Process(target=proc_target, args=(JOBS, MODULES, req, h, out_filename))
+        p = CTX.Process(target=proc_target, args=(JOBS, N_REQUESTS, MODULES, req, h, out_filename))
 
         p.start()
 
@@ -354,7 +354,7 @@ def cast_outfile(JOBS, f, out_filename, req, h):
 
     return True
 
-def process_async(JOBS, MODULES, req, h, out_filename):
+def process_async(JOBS, N_REQUESTS, MODULES, req, h, out_filename):
     """
     This is the function that is threaded to run the core of the module. It dispatches
     calls to the appropriate modules, and deals with their cache.
@@ -441,7 +441,7 @@ def process_async(JOBS, MODULES, req, h, out_filename):
         vsl.LOG.debug("[%s] Doing module '%s'" % (h, m['module']))
         if m['module'] in MODULES:
             try:
-                f = process_module(JOBS, MODULES, f, m, req['format'], req['cache'])
+                f = process_module(JOBS, N_REQUESTS, MODULES, f, m, req['format'], req['cache'])
                 vsl.LOG.debug("[%s] Done with module '%s'" % (h, m['module']))
 
             except Exception as err:
@@ -473,7 +473,7 @@ def process_async(JOBS, MODULES, req, h, out_filename):
 
         vsl.LOG.debug("[%s] Finished with processing the stack." % (h))
 
-def multi_process_async(JOBS, MODULES, req, h, out_filename):
+def multi_process_async(JOBS, N_REQUESTS, MODULES, req, h, out_filename):
 
     vsl.LOG.debug("[%s] Starting multi_process_async..." % (h))
 
@@ -610,7 +610,7 @@ def multi_process_async(JOBS, MODULES, req, h, out_filename):
         vsl.LOG.debug("[%s] Multi-job is done!" % (h))
 
 
-def process_module(JOBS, MODULES, f, m, format, cache=None):
+def process_module(JOBS, N_REQUESTS, MODULES, f, m, format, cache=None):
     """
     Applying a single module and managing the job-file.
 
