@@ -326,12 +326,12 @@ def process(brain, req, force_sync=False):
             proc_target = process_async
 
         p = brain.ctx.Process(target=proc_target, args=(brain, req, h, out_filename))
-
         p.start()
 
-        j = brain.jobs[h]
-        j['pid'] = p.pid
-        brain.jobs[h] = j
+        with brain.lock:
+            j = brain.jobs[h]
+            j['pid'] = p.pid
+            brain.jobs[h] = j
 
         vsl.LOG.debug("[%s] Job is running in process %d." % (h, p.pid))
 
@@ -339,10 +339,12 @@ def process(brain, req, force_sync=False):
             return {"out": "wait", "details": "Job started at %s" % brain.jobs[h]['started_at'].strftime("%m/%d/%Y, %H:%M:%S")}
         elif req['mode']=='sync' or force_sync:
             p.join()
-            j = brain.jobs[h]
+            with brain.lock:
+                j = brain.jobs[h]
             if 'out' in j:
                 output = {"out": j['out'], "details": j['details']}
-                brain.jobs.pop(h)
+                with brain.lock:
+                    brain.jobs.pop(h)
                 return output
             else:
                 return {'out': 'error', 'details': "Not sure what happened here... JOB=%s" % repr(j)}
@@ -361,11 +363,12 @@ def cast_outfile(brain, f, out_filename, req, h):
                 vsct.job_file(out_filename, [f], req['cache'], req['stack'])
             except Exception as err:
                 err_msg = "Encoding of '%s' to format '%s' failed with error: %s, %s" % (f, req['format'], err, err.output.decode('utf-8'))
-                j = brain.jobs[h]
-                j['out'] = 'error'
-                j['details'] = err_msg
-                j['finished'] = True
-                brain.jobs[h] = j
+                with brain.lock:
+                    j = brain.jobs[h]
+                    j['out'] = 'error'
+                    j['details'] = err_msg
+                    j['finished'] = True
+                    brain.jobs[h] = j
                 vsl.LOG.critical(err_msg)
                 return False
         else:
@@ -411,7 +414,8 @@ def process_async(brain, req, h, out_filename):
 
     vsl.LOG.debug("[%s] Processing request %s." % (h, repr(req)))
 
-    j = brain.jobs[h]
+    with brain.lock:
+        j = brain.jobs[h]
 
     # TODO: handle generators for file
     if req['in_type'] == QueryInType.FILE:
@@ -422,21 +426,23 @@ def process_async(brain, req, h, out_filename):
         r['format_options'] = vsc.CONFIG['cacheformatoptions']
         o = process(brain, r, force_sync=True)
         if o['out']=='error':
-            j = brain.jobs[h]
-            j['out'] = 'error'
-            j['details'] = o['details']
-            j['finished'] = True
-            brain.jobs[h] = j
+            with brain.lock:
+                j = brain.jobs[h]
+                j['out'] = 'error'
+                j['details'] = o['details']
+                j['finished'] = True
+                brain.jobs[h] = j
             vsl.LOG.debug("[%s] There was an error while processing the subquery: %s" % (h, j['details']))
             return
         else:
             f = o['details']
     elif req['in_type'] == QueryInType.GENERATOR:
-        j = brain.jobs[h]
-        j['out'] = 'error'
-        j['details'] = "Generators are not supported yet (%s)." % req['file']
-        j['finished'] = True
-        brain.jobs[h] = j
+        with brain.lock:
+            j = brain.jobs[h]
+            j['out'] = 'error'
+            j['details'] = "Generators are not supported yet (%s)." % req['file']
+            j['finished'] = True
+            brain.jobs[h] = j
         vsl.LOG.debug("[%s] %s" % (h, j['details']))
         return
 
@@ -451,11 +457,12 @@ def process_async(brain, req, h, out_filename):
 
         if 'module' not in m:
             err_msg = "Item %d of the stack does not have a 'module' defined: %s" % (i, repr(m))
-            j = brain.jobs[h]
-            j['out'] = 'error'
-            j['details'] = err_msg
-            j['finished'] = True
-            brain.jobs[h] = j
+            with brain.lock:
+                j = brain.jobs[h]
+                j['out'] = 'error'
+                j['details'] = err_msg
+                j['finished'] = True
+                brain.jobs[h] = j
             vsl.LOG.critical(err_msg)
             return
 
@@ -468,29 +475,32 @@ def process_async(brain, req, h, out_filename):
             except Exception as err:
                 #err_msg = "Something went wrong while running module '%s' on file '%s': %s" % (m['module'], f, repr(err))
                 err_msg = "Something went wrong while running module '%s' on file '%s': %s" % (m['module'], f, traceback.format_exc())
+                with brain.lock:
+                    j = brain.jobs[h]
+                    j['out'] = 'error'
+                    j['details'] = err_msg
+                    j['finished'] = True
+                    brain.jobs[h] = j
+                vsl.LOG.critical(err_msg)
+                return
+        else:
+            err_msg = "Calling unknown module '%s' while processing '%s'." % (m['module'], f)
+            with brain.lock:
                 j = brain.jobs[h]
                 j['out'] = 'error'
                 j['details'] = err_msg
                 j['finished'] = True
                 brain.jobs[h] = j
-                vsl.LOG.critical(err_msg)
-                return
-        else:
-            err_msg = "Calling unknown module '%s' while processing '%s'." % (m['module'], f)
-            j = brain.jobs[h]
-            j['out'] = 'error'
-            j['details'] = err_msg
-            j['finished'] = True
-            brain.jobs[h] = j
             vsl.LOG.critical(err_msg)
             return
 
     if cast_outfile(brain, f, out_filename, req, h):
-        j = brain.jobs[h]
-        j['out'] = 'ok'
-        j['details'] = out_filename
-        j['finished'] = True
-        brain.jobs[h] = j
+        with brain.lock:
+            j = brain.jobs[h]
+            j['out'] = 'ok'
+            j['details'] = out_filename
+            j['finished'] = True
+            brain.jobs[h] = j
 
         vsl.LOG.debug("[%s] Finished with processing the stack." % (h))
 
@@ -507,7 +517,8 @@ def multi_process_async(brain, req, h, out_filename):
     if not os.path.exists(concatenated_path):
         os.makedirs(concatenated_path)
 
-    j = brain.jobs[h]
+    with brain.lock:
+        j = brain.jobs[h]
 
     if os.access(concatenated_filename, os.R_OK):
         # The file already exists and is accessible, we skip creation
@@ -525,11 +536,12 @@ def multi_process_async(brain, req, h, out_filename):
             elif isinstance(f, str): # This is a file
                 o.append( {'out': 'ok', 'details': f} )
             else:
-                j = brain.jobs[h]
-                j['out'] = 'error'
-                j['details'] = "Element %d of multi-query is of unhandled type (%s)." % (i, type(f))
-                j['finished'] = True
-                brain.jobs[h] = j
+                with brain.lock:
+                    j = brain.jobs[h]
+                    j['out'] = 'error'
+                    j['details'] = "Element %d of multi-query is of unhandled type (%s)." % (i, type(f))
+                    j['finished'] = True
+                    brain.jobs[h] = j
                 vsl.LOG.debug("[%s] Element %d of multi-query is of unhandled type (%s)." % (h, i, type(f)))
                 return
 
@@ -572,11 +584,12 @@ def multi_process_async(brain, req, h, out_filename):
                 except Exception as e:
                     err = "Error while reading %s...\n%s" % (oj['details'],e)
                     vsl.LOG.debug("[%s] %s" % (h, err))
-                    j = brain.jobs[h]
-                    j['out'] = 'error'
-                    j['details'] = err
-                    j['finished'] = True
-                    brain.jobs[h] = j
+                    with brain.lock:
+                        j = brain.jobs[h]
+                        j['out'] = 'error'
+                        j['details'] = err
+                        j['finished'] = True
+                        brain.jobs[h] = j
                     vsl.LOG.debug("[%s] Job is done!" % (h))
                     return
 
@@ -585,11 +598,12 @@ def multi_process_async(brain, req, h, out_filename):
                     fs_y = fs
                 else:
                     if fs!=fs_y:
-                        j = brain.jobs[h]
-                        j['out'] = 'error'
-                        j['details'] = 'Mismatching sampling frequencies between ['+oj['details']+'] and ['+(", ".join([x['details'] for x in o if x['details']!=oj['details']]))+'])'
-                        j['finished'] = True
-                        brain.jobs[h] = j
+                        with brain.lock:
+                            j = brain.jobs[h]
+                            j['out'] = 'error'
+                            j['details'] = 'Mismatching sampling frequencies between ['+oj['details']+'] and ['+(", ".join([x['details'] for x in o if x['details']!=oj['details']]))+'])'
+                            j['finished'] = True
+                            brain.jobs[h] = j
                         vsl.LOG.debug("[%s] File `%s` has a mismatching sampling frequency (%d instead of %d)..." % (h, oj['details'], fs, fs_y))
                         return
 
@@ -599,11 +613,12 @@ def multi_process_async(brain, req, h, out_filename):
             sf.write(concatenated_filename, y, fs_y)
 
         else:
-            j = brain.jobs[h]
-            j['out'] = 'error'
-            j['details'] = "There was an error when processing one of the subqueries."
-            j['finished'] = True
-            brain.jobs[h] = j
+            with brain.lock:
+                j = brain.jobs[h]
+                j['out'] = 'error'
+                j['details'] = "There was an error when processing one of the subqueries."
+                j['finished'] = True
+                brain.jobs[h] = j
             vsl.LOG.debug("[%s] There was an error when processing one of the subqueries." % (h))
             return
 
@@ -613,20 +628,22 @@ def multi_process_async(brain, req, h, out_filename):
     o = process(brain, r, True)
 
     if o['out']!='ok':
-        j = brain.jobs[h]
-        j['out'] = o['out']
-        j['details'] = o['details']
-        j['finished'] = True
-        brain.jobs[h] = j
+        with brain.lock:
+            j = brain.jobs[h]
+            j['out'] = o['out']
+            j['details'] = o['details']
+            j['finished'] = True
+            brain.jobs[h] = j
         vsl.LOG.debug("[%s] Multi-job failed on concatenated file!" % (h))
         return
 
     if cast_outfile(brain, o['details'], out_filename, req, h):
-        j = brain.jobs[h]
-        j['out'] = 'ok'
-        j['details'] = out_filename
-        j['finished'] = True
-        brain.jobs[h] = j
+        with brain.lock:
+            j = brain.jobs[h]
+            j['out'] = 'ok'
+            j['details'] = out_filename
+            j['finished'] = True
+            brain.jobs[h] = j
 
         vsl.LOG.debug("[%s] Multi-job is done!" % (h))
 
