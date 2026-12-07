@@ -86,6 +86,7 @@ class BrainState:
             jobs=manager.dict(),
             n_requests=manager.Value("i", 0),
             lock=ctx.Lock(),
+            modules={}
         )
 
 def init_brain():
