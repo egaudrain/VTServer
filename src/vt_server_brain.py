@@ -174,6 +174,9 @@ JOB_JANITOR = None # now instantiated manually
 def job_signature(req):
 
     if isinstance(req, dict):
+        if 'stack' not in req:
+            req['stack'] = list()
+
         if isinstance(req['file'], list):
             return 'M'+vsct.signature(([job_signature(x) for x in req['file']], req['stack']))
         elif isinstance(req['file'], dict):
@@ -265,13 +268,6 @@ def process(brain, req, force_sync=False):
             vsl.LOG.debug("Sound format not supported for '%s'." % (req['file']))
             return {'out': 'error', 'details': "Format of '%s' is not supported." % req['file']}
 
-    # For compatibility with multi-file queries
-    # if len(req['stack'])!=0 and isinstance(req['stack'][0], list):
-    #     if len(req['stack'])>1:
-    #         # We have a list of stacks with more than one stack...
-    #         return {'out': 'error', 'details': "Cannot have a list of stacks (with more than one stack) when passing in a single file."}
-    #     req['stack'] = req['stack'][0]
-
     #----------------------------
     # From here on, we are ready to call job_signature
 
@@ -284,9 +280,6 @@ def process(brain, req, force_sync=False):
 
     out_path = os.path.join(os.path.abspath(vsc.CONFIG['cachefolder']), h[0])
     out_filename = os.path.join(out_path, h+"."+req['format'])
-
-    if not os.path.exists(out_path):
-        os.makedirs(out_path)
 
     # First we check if we have this job in the job-list
     if h in brain.jobs:
@@ -364,8 +357,21 @@ def cast_outfile(brain, f, out_filename, req, h):
     vsl.LOG.debug("[%s] Casting `%s` into `%s`" % (h, f, out_filename))
 
     if os.path.splitext(f)[1] == os.path.splitext(out_filename)[1]:
-        os.symlink(f, out_filename)
-        vsct.job_file(out_filename, [f], req['cache'], req['stack'])
+        try:
+            if os.path.exists(out_filename):
+                os.remove(out_filename)
+            os.symlink(f, out_filename)
+            vsct.job_file(out_filename, [f], req['cache'], req['stack'])
+        except Exception as err:
+            err_msg = "Symlinking '%s' to '%s' failed with error: %s, %s" % (f, out_filename, err, err.output.decode('utf-8'))
+            with brain.lock:
+                j = JOBS[h]
+                j['out'] = 'error'
+                j['details'] = err_msg
+                j['finished'] = True
+                JOBS[h] = j
+            vsl.LOG.critical(err_msg)
+            return False
     else:
         if req['format'] == 'mp3':
             try:
@@ -374,17 +380,19 @@ def cast_outfile(brain, f, out_filename, req, h):
             except Exception as err:
                 err_msg = "Encoding of '%s' to format '%s' failed with error: %s, %s" % (f, req['format'], err, err.output.decode('utf-8'))
                 with brain.lock:
-                    j = brain.jobs[h]
+                    j = JOBS[h]
                     j['out'] = 'error'
                     j['details'] = err_msg
                     j['finished'] = True
-                    brain.jobs[h] = j
+                    JOBS[h] = j
                 vsl.LOG.critical(err_msg)
                 return False
         else:
             x, fs = sf.read(f)
             sf.write(out_filename, x, fs)
             vsct.job_file(out_filename, [f], req['cache'], req['stack'])
+
+    vsl.LOG.debug("[%s] Casting `%s` into `%s` was successful." % (h, f, out_filename))
 
     return True
 
@@ -456,12 +464,7 @@ def process_async(brain, req, h, out_filename):
         vsl.LOG.debug("[%s] %s" % (h, j['details']))
         return
 
-    # job_info = dict()
-    # job_info['source_files'] = [f] # If source file does not exist anymore, the job is deleted
-    # job_info['support_files'] = list() # Additional files that need deleting if source file is missing, but not if there is simple cache expiration
-    # job_info['stack'] = req['stack']
-    # job_info['cache_expiration'] = req['cache']
-    # job_filename = os.path.splitext(out_filename)[0]+".job"
+    vsl.LOG.debug("[%s]·Going·through·modules·of·'%s'"·%·(h,·repr(req['stack'])))
 
     for i, m in enumerate(req['stack']):
 
@@ -656,6 +659,8 @@ def multi_process_async(brain, req, h, out_filename):
             brain.jobs[h] = j
 
         vsl.LOG.debug("[%s] Multi-job is done!" % (h))
+    else:
+        vsl.LOG.debug("[%s] Casting failed." % (h))
 
 
 def process_module(brain, f, m, format, cache=None):
@@ -674,6 +679,16 @@ def process_module(brain, f, m, format, cache=None):
     """
     # Do we have this already in cache?
     hm = vsct.signature((os.path.abspath(f), m))
+    hm_job = m['module']+'/'+hm
+
+    if hm in brain.jobs:
+        j = brain.jobs[hm_job]
+        if not j['finished']:
+            j['lock'].wait(5)
+    else:
+        j = {'finished': False, 'started_at': datetime.datetime.now(), 'lock': brain.ctx.Event()}
+        brain.jobs[hm_job] = j
+
     module_cache_path = os.path.join(os.path.abspath(vsc.CONFIG['cachefolder']), m['module'])
     if format=='mp3':
         # We save in wav first, and will convert to mp3 at the end
@@ -692,12 +707,18 @@ def process_module(brain, f, m, format, cache=None):
 
         f = cache_filename
     else:
-        if 'file' in m and type(m['file'])==type(dict()):
-            # This is a module that takes a file as argument, and the file is a query
-            # We run the query first and substitute the file with the result
-            q = copy.deepcopy(m['file'])
-            q['mode'] = 'sync'
-            res = process(brain, q)
+        if 'file' in m:
+            if type(m['file'])==type(dict()):
+                # This is a module that takes a file as argument, and the file is a query
+                # We run the query first and substitute the file with the result
+                q = copy.deepcopy(m['file'])
+            elif type(m['file'])==type(list()):
+                q = {'file': copy.deepcopy(m['file']), 'stack': list()}
+            else:
+                raise Exception("`file` is of type %s, which is not recognized (expecting list or dict)." % (type(m['file'])))
+
+            res = process(q, True)
+
             if res['out']=='ok':
                 m['file'] = res['details']
             else:
@@ -721,6 +742,12 @@ def process_module(brain, f, m, format, cache=None):
         vsct.job_file(o, source_files, cache, m)
 
         f = o
+
+    with brain.lock:
+        j = brain.job[hm_job]
+        j['lock'].set()
+        j['finished'] = True
+        brain.job[hm_job] = j
 
     return f
 
