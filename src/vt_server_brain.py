@@ -119,8 +119,10 @@ class Janitor():
         process that is finished and needs removing.
         """
 
+        global CTX, JOBS
+
         Ps = dict()
-        for p in active_children():
+        for p in CTX.active_children():
             Ps[p.pid] = p
 
         vsl.LOG.debug("Janitor: Hi! this is the janitor, I will inspect %d jobs and %d process(es)." % (len(JOBS), len(Ps)))

@@ -43,6 +43,7 @@ chmod 664 /var/log/vt_server.log
 
 python3 -m venv /usr/local/lib/vt_server/venv
 # TODO: move this into requirements.txt
+/usr/local/lib/vt_server/venv/bin/pip3 install "setuptools<81"
 /usr/local/lib/vt_server/venv/bin/pip3 install numpy scipy soundfile pyworld setuptools portalocker samplerate cysystemd
 chown -R vt_server:vt_server /usr/local/lib/vt_server/venv
 
