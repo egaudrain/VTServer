@@ -116,7 +116,7 @@ class VTHandler(socketserver.StreamRequestHandler):
                 msg['out'] = 'error'
                 msg['details'] = "The 'action' field of your request is not correct."
         except Exception as err:
-            vsl.LOG.debug("There was a problem while handling the query: {}".format(traceback.format_exc()))
+            vsl.LOG.info("There was a problem while handling the query: {}".format(traceback.format_exc()))
             msg['out'] = 'error'
             msg['details'] = traceback.format_exc()
 
