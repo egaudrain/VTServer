@@ -464,7 +464,7 @@ def process_async(brain, req, h, out_filename):
         vsl.LOG.debug("[%s] %s" % (h, j['details']))
         return
 
-    vsl.LOG.debug("[%s]·Going·through·modules·of·'%s'"·%·(h,·repr(req['stack'])))
+    vsl.LOG.debug("[%s] Going through modules of '%s'" % (h, repr(req['stack'])))
 
     for i, m in enumerate(req['stack']):
 
