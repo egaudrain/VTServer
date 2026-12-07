@@ -516,6 +516,8 @@ def process_async(brain, req, h, out_filename):
             brain.jobs[h] = j
 
         vsl.LOG.debug("[%s] Finished with processing the stack." % (h))
+    else:
+        vsl.LOG.info("[%s] Could not cast the file." % (h))
 
 def multi_process_async(brain, req, h, out_filename):
 
@@ -558,22 +560,6 @@ def multi_process_async(brain, req, h, out_filename):
                 vsl.LOG.debug("[%s] Element %d of multi-query is of unhandled type (%s)." % (h, i, type(f)))
                 return
 
-        # if any([x['out']=='error' for x in o]):
-        #     j['out'] = 'error'
-        #     j['details'] = "\n".join([x['details'] for x in o])
-        #     j['finished'] = True
-        #     JOBS[h] = j
-        #     vsl.LOG.debug("[%s] There was an error while processing one the files:\n%s" % (h, j['details']))
-        #     return
-        #     #return {'out': 'error', 'details': j['details']}
-
-        # if any([x['out']=='wait' for x in o]):
-        #     j['out'] = 'wait'
-        #     j['details'] = "\n".join([x['details'] for x in o])
-        #     JOBS[h] = j
-        #     vsl.LOG.debug("[%s] One of the file's processing is not done yet" % (h))
-        #     continue
-
         if all([x['out']=='ok' for x in o]):
 
             vsl.LOG.debug("[%s] All files are ready, now concatenating..." % (h))
@@ -581,17 +567,6 @@ def multi_process_async(brain, req, h, out_filename):
             y    = None
             fs_y = None
             for oj in o:
-                #job_info['used_files'].append(j['details'])
-                # OJ DETAILS IS A DICT!
-                # if os.path.splitext(oj['details'])[1].strip('.').lower() not in SUPPORTED_SOUND_EXTENSIONS:
-                #     vsl.LOG.debug("[%s] Sound format not supported for '%s'." % (h, oj['details']))
-                #     j['out'] = 'error'
-                #     j['details'] = "Sound format not supported for '%s'." % (oj['details'])
-                #     j['finished'] = True
-                #     JOBS[h] = j
-                #     vsl.LOG.debug("[%s] Job is done!" % (h))
-                #     return
-
                 try:
                     x, fs = sf.read(oj['details'])
                 except Exception as e:

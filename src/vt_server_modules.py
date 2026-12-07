@@ -342,6 +342,8 @@ def discover_modules():
 
     vsl.LOG.info("Default resampling method is: %s" % vsct.DEFAULT_RESAMPLING_METHOD)
 
+    return MODULES
+
 #===============================================================================
 if __name__=='__main__':
     discover_modules()

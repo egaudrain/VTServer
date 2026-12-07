@@ -133,8 +133,7 @@ class VTServer(socketserver.ThreadingTCPServer):
     def server_activate(self):
 
         self.brain = vt_server_brain.init_brain()
-        vsm.discover_modules()
-        self.brain.modules = vsm.MODULES
+        self.brain.modules = vsm.discover_modules()
 
         # Instanciating the janitor for periodic 400s check
         vt_server_brain.JOB_JANITOR = vt_server_brain.Janitor(self.brain, 400)
