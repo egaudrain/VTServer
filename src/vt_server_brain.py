@@ -326,7 +326,7 @@ def process(JOBS, N_REQUESTS, MODULES, req, force_sync=False):
             else:
                 return {'out': 'error', 'details': "Not sure what happened here... JOB=%s" % repr(j)}
 
-def cast_outfile(JOB, f, out_filename, req, h):
+def cast_outfile(JOBS, f, out_filename, req, h):
 
     vsl.LOG.debug("[%s] Casting `%s` into `%s`" % (h, f, out_filename))
 
@@ -340,7 +340,7 @@ def cast_outfile(JOB, f, out_filename, req, h):
                 vsct.job_file(out_filename, [f], req['cache'], req['stack'])
             except Exception as err:
                 err_msg = "Encoding of '%s' to format '%s' failed with error: %s, %s" % (f, req['format'], err, err.output.decode('utf-8'))
-                j = JOB[h]
+                j = JOBS[h]
                 j['out'] = 'error'
                 j['details'] = err_msg
                 j['finished'] = True
@@ -464,7 +464,7 @@ def process_async(JOBS, MODULES, req, h, out_filename):
             vsl.LOG.critical(err_msg)
             return
 
-    if cast_outfile(f, out_filename, req, h):
+    if cast_outfile(JOBS, f, out_filename, req, h):
         j = JOBS[h]
         j['out'] = 'ok'
         j['details'] = out_filename
@@ -722,7 +722,7 @@ def multi_process_async(JOBS, MODULES, req, h, out_filename):
         vsl.LOG.debug("[%s] Multi-job failed on concatenated file!" % (h))
         return
 
-    if cast_outfile(o['details'], out_filename, req, h):
+    if cast_outfile(JOBS, o['details'], out_filename, req, h):
         j = JOBS[h]
         j['out'] = 'ok'
         j['details'] = out_filename
