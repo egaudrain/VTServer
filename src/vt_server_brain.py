@@ -441,7 +441,7 @@ def process_async(JOBS, MODULES, req, h, out_filename):
         vsl.LOG.debug("[%s] Doing module '%s'" % (h, m['module']))
         if m['module'] in MODULES:
             try:
-                f = process_module(MODULES, f, m, req['format'], req['cache'])
+                f = process_module(JOBS, MODULES, f, m, req['format'], req['cache'])
                 vsl.LOG.debug("[%s] Done with module '%s'" % (h, m['module']))
 
             except Exception as err:
@@ -610,7 +610,7 @@ def multi_process_async(JOBS, MODULES, req, h, out_filename):
         vsl.LOG.debug("[%s] Multi-job is done!" % (h))
 
 
-def process_module(MODULES, f, m, format, cache=None):
+def process_module(JOBS, MODULES, f, m, format, cache=None):
     """
     Applying a single module and managing the job-file.
 
