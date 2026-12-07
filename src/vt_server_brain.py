@@ -54,12 +54,15 @@ from enum import IntEnum
 import soundfile as sf
 import numpy as np
 
-manager = Manager()
-#: This is the list of current jobs (actually a managed dict).
-JOBS = manager.dict()
-N_REQUESTS = 0 # This is just for information purposes.
+def init_brain():
+    global manager, JOBS, N_REQUESTS, SUPPORTED_SOUND_EXTENSIONS
 
-SUPPORTED_SOUND_EXTENSIONS = [x.lower() for x in sf.available_formats().keys()]
+    manager = Manager()
+    #: This is the list of current jobs (actually a managed dict).
+    JOBS = manager.dict()
+    N_REQUESTS = 0 # This is just for information purposes.
+
+    SUPPORTED_SOUND_EXTENSIONS = [x.lower() for x in sf.available_formats().keys()]
 
 class Janitor():
     """

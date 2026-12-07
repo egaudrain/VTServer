@@ -21,7 +21,7 @@ import vt_server_brain
 import threading
 
 
-__version__ = "2.3"
+__version__ = "2.4"
 __author__  = "Etienne Gaudrain"
 
 
@@ -169,6 +169,8 @@ def main():
     discover_modules()
 
     server = VTServer((config['host'], config['port']), VTHandler)
+
+    vt_server_brain.init_brain()
 
     try:
         vsl.LOG.info("At your service...")
