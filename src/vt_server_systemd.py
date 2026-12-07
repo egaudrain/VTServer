@@ -7,7 +7,7 @@ from systemd import journal
 import vt_server_logging as vsl
 import vt_server
 
-jh = journal.JournalHandler()
+jh = journal.JournalLogHandler()
 jh.setLevel('WARNING')
 vsl.LOG.addHandler(jh)
 
