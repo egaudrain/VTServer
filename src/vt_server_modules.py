@@ -65,7 +65,7 @@ MODULES = dict()
 
 #-------------------------------------------------------
 
-def process_time_reverse(in_filename, m, out_filename):
+def process_time_reverse(in_filename, m, out_filename, brain=None):
     """
     `"time-reverse"` flips temporally the input. It doesn't take any argument.
 
@@ -79,7 +79,7 @@ MODULES['time-reverse'] = vt_module(process_time_reverse, 'time-reverse')
 
 #-------------------------------------------------------
 
-def process_channel_patch(in_filename, m, out_filename):
+def process_channel_patch(in_filename, m, out_filename, brain=None):
     """
     `"channel-patch"` copies the input signal onto various channels. The arguments are:
 
@@ -111,7 +111,7 @@ MODULES['channel-patch'] = vt_module(process_channel_patch, 'channel-patch')
 
 #-------------------------------------------------------
 
-def process_mixin(in_filename, m, out_filename):
+def process_mixin(in_filename, m, out_filename, brain=None):
     """
     `"mixin"` adds another sound file (B) to the input file (A). The arguments are:
 
@@ -201,7 +201,7 @@ MODULES['mixin'] = vt_module(process_mixin)
 
 #-------------------------------------------------------
 
-def process_pad(in_filename, m, out_filename):
+def process_pad(in_filename, m, out_filename, brain=None):
     """
     `"pad"` adds silence before and/or after the sound. It takes **before** and/or **after**
     as arguments, specifying the duration of silence in seconds.
@@ -229,7 +229,7 @@ MODULES['pad'] = vt_module(process_pad)
 
 #-------------------------------------------------------
 
-def process_slice(in_filename, m, out_filename):
+def process_slice(in_filename, m, out_filename, brain=None):
     """
     `"slice"` selects a portion of a sound. It takes the following arguments:
 
@@ -276,7 +276,7 @@ MODULES['slice'] = vt_module(process_slice)
 
 #-------------------------------------------------------
 
-def process_ramp(in_filename, m, out_filename):
+def process_ramp(in_filename, m, out_filename, brain=None):
     """
     `"ramp"` smoothes the onset and/or offset of a signal by applying a ramp. The parameters are:
 

@@ -155,7 +155,7 @@ def parse_arguments(m):
     return m
 
 
-def process_world(in_filename, m, out_filename):
+def process_world(in_filename, m, out_filename, brain=None):
     """
     Processes the file **in_filename** according to parameters **m**, and stores results in **out_filename**.
 

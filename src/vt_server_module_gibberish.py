@@ -184,7 +184,7 @@ def get_file_list_from_re_pattern(pattern, folder):
 
     return lst
 
-def process_gibberish(in_filename, m, out_filename):
+def process_gibberish(in_filename, m, out_filename, brain):
 
     # Checking parameters
     #--------------------
@@ -281,7 +281,7 @@ def process_gibberish(in_filename, m, out_filename):
 
         f = soundfile
         for sm in m['stack']:
-            f = process_module(f, sm, vsc.CONFIG['cacheformat'], cache=(datetime.datetime.now() + datetime.timedelta(hours=cache_expiration), cache_expiration)) # We keep these files 1 month
+            f = process_module(brain, f, sm, vsc.CONFIG['cacheformat'], cache=(datetime.datetime.now() + datetime.timedelta(hours=cache_expiration), cache_expiration)) # We keep these files 1 month
         source_files.append(f)
 
         # Process masker file

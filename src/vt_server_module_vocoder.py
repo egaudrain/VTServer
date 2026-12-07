@@ -512,7 +512,7 @@ def parse_arguments(m, in_filename):
 
     return m
 
-def process_vocoder(in_filename, m, out_filename):
+def process_vocoder(in_filename, m, out_filename, brain=None):
     """
     The main processing function for the module.
     """
