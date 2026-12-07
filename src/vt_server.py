@@ -15,7 +15,7 @@ import socketserver
 import json
 import os, traceback
 import vt_server_logging as vsl
-from vt_server_modules import discover_modules
+import vt_server_modules as vsm
 import vt_server_brain
 # optional
 import threading
@@ -130,7 +130,7 @@ class VTServer(socketserver.ThreadingTCPServer):
 
     def server_activate(self):
 
-        discover_modules()
+        vsm.discover_modules()
         self.MODULES = vsm.MODULES
 
         self.JOBS, self.N_REQUESTS = vt_server_brain.init_brain()
