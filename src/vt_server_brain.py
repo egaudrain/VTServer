@@ -180,7 +180,7 @@ class QueryInType(IntEnum):
     GENERATOR = 2
     LIST = 3
 
-def process(JOBS, req, force_sync=False):
+def process(JOBS, N_REQUESTS, req, force_sync=False):
     """
     Creates jobs (populating the :py:data:`JOBS` list), checks on cache and dispatches processing threads.
 
@@ -417,7 +417,6 @@ def process_async(JOBS, req, h, out_filename):
         JOBS[h] = j
         vsl.LOG.debug("[%s] %s" % (h, j['details']))
         return
-
 
     # job_info = dict()
     # job_info['source_files'] = [f] # If source file does not exist anymore, the job is deleted

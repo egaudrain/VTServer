@@ -110,7 +110,7 @@ class VTHandler(socketserver.StreamRequestHandler):
                 msg['details'] = 'We have processed %d requests since startup and there are now %d jobs in the JOBS list.' % (self.server.N_REQUESTS, len(self.server.JOBS))
                 vsl.LOG.debug("This is the status: {}.".format(msg['details']))
             elif req['action']=='process':
-                msg = vt_server_brain.process(self.server.JOBS, req)
+                msg = vt_server_brain.process(self.server.JOBS, self.server.N_REQUESTS, req)
             else:
                 vsl.LOG.debug("Got a request with wrong 'action' field.")
                 msg['out'] = 'error'
