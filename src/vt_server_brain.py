@@ -290,7 +290,29 @@ def process(brain, req, force_sync=False):
     if not os.path.exists(out_path):
         os.makedirs(out_path)
 
-    if os.access(out_filename, os.R_OK):
+    # First we check if we have this job in the job-list
+    if h in brain.jobs:
+        # The job is already being processed
+        if brain.jobs[h]['finished']:
+            if brain.jobs[h]['out']!='ok':
+                return {"out": brain.jobs[h]['out'], "details": brain.jobs[h]['details']}
+            elif os.access(out_filename, os.R_OK):
+                # Job is marked finished and ok, but cache couldn't be accessed, we need to regenerate it
+                vsl.LOG.debug("[%s] Found %s in cache. Done." % (h, out_filename))
+                try:
+                    vsct.update_job_file(out_filename)
+                except:
+                    vsl.LOG.warning("[%s] Something went wrong while updating the job-file associated with %s" % (h,out_filename))
+                return {"out": "ok", "details": out_filename}
+            else:
+                vsl.LOG.info("[%s] Found job in JOBS, started at %s, marked finished and ok, but cache (%s) couldn't be accessed, we need to regenerate it" % (h, brain.jobs[h]['started_at'].strftime("%m/%d/%Y, %H:%M:%S"), out_filename))
+                brain.jobs.pop(h)
+        else:
+            vsl.LOG.debug('[%s] Found job in JOBS, started at %s, not finished yet' % (h ,brain.jobs[h]['started_at'].strftime("%m/%d/%Y, %H:%M:%S")));
+            return {"out": "wait", "details": "Job started at %s" % brain.jobs[h]['started_at'].strftime("%m/%d/%Y, %H:%M:%S")}
+
+    # If the job was finished, it could be that it's been removed from the job list already, we then check if the file was created already
+    elif os.access(out_filename, os.R_OK):
         # The file already exists and is accessible, we return it
         vsl.LOG.debug("[%s] Found %s in cache. Done." % (h, out_filename))
         try:
@@ -298,56 +320,46 @@ def process(brain, req, force_sync=False):
         except:
             vsl.LOG.warning("[%s] Something went wrong while updating the job-file associated with %s" % (h,out_filename))
         return {"out": "ok", "details": out_filename}
+
+    if not os.path.exists(out_path):
+        os.makedirs(out_path)
+
+    vsl.LOG.debug("[%s] Adding job to the JOBS list." % h)
+
+    brain.jobs[h] = {'finished': False, 'started_at': datetime.datetime.now(), 'pid': None}
+
+    # if req['in_type'] == QueryInType.QUERY:
+    #     vsl.LOG.debug("[%s] Starting sub-query process." % (h))
+    #     p = Process(target=subquery_process_async, args=(req, h, out_filename))
+    # else:
+    if req['in_type'] == QueryInType.LIST:
+        proc_target = multi_process_async
     else:
-        if h in brain.jobs:
-            # The job is already being processed
-            if brain.jobs[h]['finished']:
-                if brain.jobs[h]['out']!='ok':
-                    return {"out": brain.jobs[h]['out'], "details": brain.jobs[h]['details']}
-                else:
-                    # Job is marked finished and ok, but cache couldn't be accessed, we need to regenerate it
-                    vsl.LOG.info("[%s] Found job in JOBS, started at %s, marked finished and ok, but cache (%s) couldn't be accessed, we need to regenerate it" % (h, brain.jobs[h]['started_at'].strftime("%m/%d/%Y, %H:%M:%S"), out_filename))
-                    brain.jobs.pop(h)
-            else:
-                vsl.LOG.debug('[%s] Found job in JOBS, started at %s, not finished yet' % (h ,brain.jobs[h]['started_at'].strftime("%m/%d/%Y, %H:%M:%S")));
-                return {"out": "wait", "details": "Job started at %s" % brain.jobs[h]['started_at'].strftime("%m/%d/%Y, %H:%M:%S")}
+        proc_target = process_async
 
-        vsl.LOG.debug("[%s] Adding job to the JOBS list." % h)
+    p = brain.ctx.Process(target=proc_target, args=(brain, req, h, out_filename))
+    p.start()
 
-        brain.jobs[h] = {'finished': False, 'started_at': datetime.datetime.now(), 'pid': None}
+    with brain.lock:
+        j = brain.jobs[h]
+        j['pid'] = p.pid
+        brain.jobs[h] = j
 
-        # if req['in_type'] == QueryInType.QUERY:
-        #     vsl.LOG.debug("[%s] Starting sub-query process." % (h))
-        #     p = Process(target=subquery_process_async, args=(req, h, out_filename))
-        # else:
-        if req['in_type'] == QueryInType.LIST:
-            proc_target = multi_process_async
-        else:
-            proc_target = process_async
+    vsl.LOG.debug("[%s] Job is running in process %d." % (h, p.pid))
 
-        p = brain.ctx.Process(target=proc_target, args=(brain, req, h, out_filename))
-        p.start()
-
+    if req['mode']=='async' and not force_sync:
+        return {"out": "wait", "details": "Job started at %s" % brain.jobs[h]['started_at'].strftime("%m/%d/%Y, %H:%M:%S")}
+    elif req['mode']=='sync' or force_sync:
+        p.join()
         with brain.lock:
             j = brain.jobs[h]
-            j['pid'] = p.pid
-            brain.jobs[h] = j
-
-        vsl.LOG.debug("[%s] Job is running in process %d." % (h, p.pid))
-
-        if req['mode']=='async' and not force_sync:
-            return {"out": "wait", "details": "Job started at %s" % brain.jobs[h]['started_at'].strftime("%m/%d/%Y, %H:%M:%S")}
-        elif req['mode']=='sync' or force_sync:
-            p.join()
+        if 'out' in j:
+            output = {"out": j['out'], "details": j['details']}
             with brain.lock:
-                j = brain.jobs[h]
-            if 'out' in j:
-                output = {"out": j['out'], "details": j['details']}
-                with brain.lock:
-                    brain.jobs.pop(h)
-                return output
-            else:
-                return {'out': 'error', 'details': "Not sure what happened here... JOB=%s" % repr(j)}
+                brain.jobs.pop(h)
+            return output
+        else:
+            return {'out': 'error', 'details': "Not sure what happened here... JOB=%s" % repr(j)}
 
 def cast_outfile(brain, f, out_filename, req, h):
 
