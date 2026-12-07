@@ -180,7 +180,7 @@ class QueryInType(IntEnum):
     GENERATOR = 2
     LIST = 3
 
-def process(JOBS, N_REQUESTS, req, force_sync=False):
+def process(JOBS, N_REQUESTS, MODULES, req, force_sync=False):
     """
     Creates jobs (populating the :py:data:`JOBS` list), checks on cache and dispatches processing threads.
 
@@ -304,7 +304,7 @@ def process(JOBS, N_REQUESTS, req, force_sync=False):
             proc_target = process_async
 
         CTX = get_mp_context()
-        p = CTX.Process(target=proc_target, args=(JOBS, req, h, out_filename))
+        p = CTX.Process(target=proc_target, args=(JOBS, MODULES, req, h, out_filename))
 
         p.start()
 
@@ -354,7 +354,7 @@ def cast_outfile(JOB, f, out_filename, req, h):
 
     return True
 
-def process_async(JOBS, req, h, out_filename):
+def process_async(JOBS, MODULES, req, h, out_filename):
     """
     This is the function that is threaded to run the core of the module. It dispatches
     calls to the appropriate modules, and deals with their cache.
@@ -439,7 +439,7 @@ def process_async(JOBS, req, h, out_filename):
             return
 
         vsl.LOG.debug("[%s] Doing module '%s'" % (h, m['module']))
-        if m['module'] in vsm.MODULES:
+        if m['module'] in MODULES:
             try:
                 f = process_module(f, m, req['format'], req['cache'])
                 vsl.LOG.debug("[%s] Done with module '%s'" % (h, m['module']))
@@ -595,7 +595,7 @@ def process_async(JOBS, req, h, out_filename):
 #         else:
 #             return {'out': 'error', 'details': "Not sure what happened here... JOB=%s" % repr(j)}
 
-def multi_process_async(JOBS, req, h, out_filename):
+def multi_process_async(JOBS, MODULES, req, h, out_filename):
 
     vsl.LOG.debug("[%s] Starting multi_process_async..." % (h))
 

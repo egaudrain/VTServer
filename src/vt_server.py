@@ -110,7 +110,7 @@ class VTHandler(socketserver.StreamRequestHandler):
                 msg['details'] = 'We have processed %d requests since startup and there are now %d jobs in the JOBS list.' % (self.server.N_REQUESTS.value, len(self.server.JOBS))
                 vsl.LOG.debug("This is the status: {}.".format(msg['details']))
             elif req['action']=='process':
-                msg = vt_server_brain.process(self.server.JOBS, self.server.N_REQUESTS, req)
+                msg = vt_server_brain.process(self.server.JOBS, self.server.N_REQUESTS, self.server.MODULES, req)
             else:
                 vsl.LOG.debug("Got a request with wrong 'action' field.")
                 msg['out'] = 'error'
@@ -131,7 +131,11 @@ class VTServer(socketserver.ThreadingTCPServer):
     def server_activate(self):
         super().server_activate()
 
+        discover_modules()
+        self.MODULES = vsm.MODULES
+
         self.JOBS, self.N_REQUESTS = vt_server_brain.init_brain()
+
         # Instanciating the janitor for periodic 400s check
         vt_server_brain.JOB_JANITOR = vt_server_brain.Janitor(self.JOBS, 400)
 
@@ -166,8 +170,6 @@ def main():
         vsl.LOG.setLevel(config['loglevel'])
     except:
         vsl.LOG.warning("Could not set log-level to '%s'" % config['loglevel'])
-
-    discover_modules()
 
     server = VTServer((config['host'], config['port']), VTHandler)
 
