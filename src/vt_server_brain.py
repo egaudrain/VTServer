@@ -399,7 +399,7 @@ def process_async(JOBS, MODULES, req, h, out_filename):
         r = req['file']
         r['format'] = vsc.CONFIG['cacheformat']
         r['format_options'] = vsc.CONFIG['cacheformatoptions']
-        o = process(r, force_sync=True)
+        o = process(JOBS, N_REQUESTS, MODULES, r, force_sync=True)
         if o['out']=='error':
             j = JOBS[h]
             j['out'] = 'error'
@@ -473,128 +473,6 @@ def process_async(JOBS, MODULES, req, h, out_filename):
 
         vsl.LOG.debug("[%s] Finished with processing the stack." % (h))
 
-# def subquery_process_async(req, h, out_filename):
-#
-#
-#     j = JOBS[h]
-#
-#     o = process(req['file'], force_sync=True)
-#
-#     if o['out']=='error':
-#         j['out'] = 'error'
-#         j['details'] = o['details']
-#         j['finished'] = True
-#         JOBS[h] = j
-#         vsl.LOG.debug("[%s] There was an error while processing the subquery: %s" % (h, j['details']))
-#         return
-#
-#     # elif o['out']=='wait':
-#     #     j['out'] = 'wait'
-#     #     j['details'] = o['details']
-#     #     JOBS[h] = j
-#     #     vsl.LOG.debug("[%s] Subquery is not done yet" % (h))
-#
-#     elif o['out']=='ok':
-#         vsl.LOG.debug("[%s] Subquery is done" % (h))
-#         req['file'] = o['details']
-#
-#         o = process(req, force_sync=True)
-#
-#     if o['out']!='ok':
-#         j = JOBS[h]
-#         j['out'] = 'error'
-#         j['details'] = o['details']
-#         j['finished'] = True
-#         JOBS[h] = j
-#         vsl.LOG.debug("[%s] There was an error while processing the main query: %s" % (h, j['details']))
-#         return
-#
-#     vsl.LOG.debug("[%s] Main query is completed in `%s`" % (h, o['details']))
-#
-#     if cast_outfile(o['details'], out_filename, req, h):
-#         j = JOBS[h]
-#         j['out'] = 'ok'
-#         j['details'] = o['details']
-#         j['finished'] = True
-#         JOBS[h] = j
-
-# def multi_process(req, force_sync=False):
-#     """
-#     This is called from :py:func:`process` if multiple files have been provided as input.
-#     """
-#
-#     if isinstance(req['file'], list):
-#         files = req['file']
-#     # else:
-#     #     files = req['file'].split(' >> ')
-#     #     # TODO: if files are separated with "<" they are concatenated prior to being passed in the stack
-#     #     # Note that as much as possible, this is not desirable for caching reasons, but that could be useful.
-#
-#     # if len(req['stack'])!=0:
-#     #     if type(req['stack'][0])==type({}):
-#     #         # We are dealing with a single stack applied to all elements: we duplicate it
-#     #         req['stack'] = [req['stack']]
-#     #     if len(req['stack'])==1 and len(files)>1:
-#     #         # We are dealing with a list of stacks, but of length 1
-#     #         req['stack'] = [ copy.deepcopy(req['stack'][0]) for f in files ]
-#     #     if len(req['stack'])!=len(files):
-#     #         return {'out': 'error', 'details': 'If a stack list is used, it must be of length 1 or of length equal to the number of files.'}
-#     # else:
-#     #     req['stack'] = [[]]*len(files)
-#     #
-#
-#     h = job_signature(files, req['stack'])
-#
-#     vsl.LOG.info("[%s] Multi-file processing request: %s" % (h, req))
-#
-#     if req['mode'] == 'hash':
-#         return {'out': 'ok', 'details': h}
-#
-#     out_filename = os.path.join(vsc.CONFIG['cachefolder'], h+"."+req['format'])
-#
-#     if os.access(out_filename, os.R_OK):
-#         # The file already exists and is accessible, we return it
-#         vsl.LOG.debug("[%s] Found %s in cache. Done." % (h, out_filename))
-#
-#         try:
-#             vsct.update_job_file(out_filename)
-#         except:
-#             vsl.LOG.warning("Something went wrong while updating the job-file associated with %s" % out_filename)
-#
-#         return {"out": "ok", "details": out_filename}
-#
-#     elif h in JOBS:
-#         if JOBS[h]['finished']:
-#             if JOBS[h]['out']!='ok':
-#                 return {"out": JOBS[h]['out'], "details": JOBS[h]['details']}
-#             else:
-#                 # Job is marked finished and ok, but cache couldn't be accessed, we need to regenerate it
-#                 vsl.LOG.info("[%s] Found job in JOBS, started at %s, marked finished and ok, but cache (%s) couldn't be accessed, we need to regenerate it" % (h, JOBS[h]['started_at'].strftime("%m/%d/%Y, %H:%M:%S"), out_filename))
-#                 JOBS.pop(h)
-#         else:
-#             vsl.LOG.debug('[%s] Found job in JOBS, started at %s, not finished yet' % (h ,JOBS[h]['started_at'].strftime("%m/%d/%Y, %H:%M:%S")));
-#             return {"out": "wait", "details": "Job started at %s" % JOBS[h]['started_at'].strftime("%m/%d/%Y, %H:%M:%S")}
-#
-#     vsl.LOG.debug("[%s] Adding multi job to the job list." % (h))
-#
-#     p = Process(target=multi_process_async, args=(files, req, h, out_filename))
-#     p.start()
-#     JOBS[h] = {'finished': False, 'started_at': datetime.datetime.now(), 'pid': p.pid}
-#
-#     vsl.LOG.debug("[%s] Job is running in process %d." % (h, p.pid))
-#
-#     if req['mode']=='async' and not force_sync:
-#         return {"out": "wait", "details": "Multi-job started at %s" % JOBS[h]['started_at'].strftime("%m/%d/%Y, %H:%M:%S")}
-#     elif req['mode']=='sync' or force_sync:
-#         p.join()
-#         j = JOBS[h]
-#         if 'out' in j:
-#             output = {"out": j['out'], "details": j['details']}
-#             JOBS.pop(h)
-#             return output
-#         else:
-#             return {'out': 'error', 'details': "Not sure what happened here... JOB=%s" % repr(j)}
-
 def multi_process_async(JOBS, MODULES, req, h, out_filename):
 
     vsl.LOG.debug("[%s] Starting multi_process_async..." % (h))
@@ -622,7 +500,7 @@ def multi_process_async(JOBS, MODULES, req, h, out_filename):
                 r = f
                 r['format'] = vsc.CONFIG['cacheformat']
                 r['format_options'] = vsc.CONFIG['cacheformatoptions']
-                o.append(process(r, True))
+                o.append(process(JOBS, N_REQUESTS, MODULES, r, True))
             elif isinstance(f, str): # This is a file
                 o.append( {'out': 'ok', 'details': f} )
             else:
@@ -711,7 +589,7 @@ def multi_process_async(JOBS, MODULES, req, h, out_filename):
 
     r = req.copy()
     r['file'] = concatenated_filename
-    o = process(r, True)
+    o = process(JOBS, N_REQUESTS, MODULES, r, True)
 
     if o['out']!='ok':
         j = JOBS[h]
@@ -771,7 +649,7 @@ def process_module(MODULES, f, m, format, cache=None):
             # We run the query first and substitute the file with the result
             q = copy.deepcopy(m['file'])
             q['mode'] = 'sync'
-            res = process(q)
+            res = process(JOBS, N_REQUESTS, MODULES, q)
             if res['out']=='ok':
                 m['file'] = res['details']
             else:
@@ -828,8 +706,10 @@ if __name__=="__main__":
     # Testing some stuff
     r1 = {'file': "test/Man480.wav", 'stack': [{'module': 'P1', 'params': [1, 123.321321, 65461, 12.0]}, {'module': 'P2'}], 'mode': 'hash'}
 
+    JOBS, N_REQUESTS = init_brain()
+    MODULES = vsm.MODULES
 
-    print(process(r1))
+    print(process(JOBS, N_REQUESTS, MODULES, r1))
 
     JOB_JANITOR.kill()
 
