@@ -303,6 +303,7 @@ def process(JOBS, N_REQUESTS, req, force_sync=False):
         else:
             proc_target = process_async
 
+        CTX = get_mp_context()
         p = CTX.Process(target=proc_target, args=(JOBS, req, h, out_filename))
 
         p.start()
