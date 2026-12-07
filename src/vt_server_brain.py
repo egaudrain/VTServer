@@ -742,7 +742,7 @@ def process_module(brain, f, m, format, cache=None):
 
     with brain.lock:
         j = brain.jobs[hm_job]
-        j['lock'].set()
+        # j['lock'].set()
         j['finished'] = True
         brain.jobs[hm_job] = j
 
