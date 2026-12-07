@@ -107,10 +107,10 @@ class VTHandler(socketserver.StreamRequestHandler):
             req = json.loads(self.data.decode('utf-8'))
             if req['action']=='status':
                 msg['out'] = 'ok'
-                msg['details'] = 'We have processed %d requests since startup and there are now %d jobs in the JOBS list.' % (vt_server_brain.N_REQUESTS, len(vt_server_brain.JOBS))
+                msg['details'] = 'We have processed %d requests since startup and there are now %d jobs in the JOBS list.' % (self.server.N_REQUESTS, len(self.server.JOBS))
                 vsl.LOG.debug("This is the status: {}.".format(msg['details']))
             elif req['action']=='process':
-                msg = vt_server_brain.process(req)
+                msg = vt_server_brain.process(self.server.JOBS, req)
             else:
                 vsl.LOG.debug("Got a request with wrong 'action' field.")
                 msg['out'] = 'error'
@@ -131,9 +131,9 @@ class VTServer(socketserver.ThreadingTCPServer):
     def server_activate(self):
         super().server_activate()
 
-        vt_server_brain.init_brain()
+        self.JOBS, self.N_REQUESTS = vt_server_brain.init_brain()
         # Instanciating the janitor for periodic 400s check
-        vt_server_brain.JOB_JANITOR = vt_server_brain.Janitor(400)
+        vt_server_brain.JOB_JANITOR = vt_server_brain.Janitor(self.JOBS, 400)
 
         vsl.LOG.info("Running VTServer version {} on {}:{}.".format(__version__, self.server_address[0], self.server_address[1]))
 

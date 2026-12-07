@@ -55,8 +55,7 @@ from enum import IntEnum
 import soundfile as sf
 import numpy as np
 
-JOBS = None
-CTX = None
+SUPPORTED_SOUND_EXTENSIONS = []
 
 def get_mp_context():
     if "forkserver" in mp.get_all_start_methods():
@@ -64,25 +63,26 @@ def get_mp_context():
     return mp.get_context()  # Falls back to OS default (e.g., 'spawn' on Windows)
 
 def init_brain():
-    global CTX, JOBS, N_REQUESTS, SUPPORTED_SOUND_EXTENSIONS
+    global N_REQUESTS, SUPPORTED_SOUND_EXTENSIONS
 
-    if CTX is None:
-        CTX = get_mp_context()
+    CTX = get_mp_context()
 
-    if JOBS is None:
-        manager = CTX.Manager()
-        #: This is the list of current jobs (actually a managed dict).
-        JOBS = manager.dict()
-        N_REQUESTS = 0 # This is just for information purposes.
+    manager = CTX.Manager()
+    #: This is the list of current jobs (actually a managed dict).
+    JOBS = manager.dict()
+    N_REQUESTS = manager.Value('n_requests', 0) # This is just for information purposes.
 
-        SUPPORTED_SOUND_EXTENSIONS = [x.lower() for x in sf.available_formats().keys()]
+    SUPPORTED_SOUND_EXTENSIONS = [x.lower() for x in sf.available_formats().keys()]
+
+    return JOBS, N_REQUESTS
 
 class Janitor():
     """
     The janitor periodically checks the job list to see if there are any finished jobs, and then gets rid of them.
     """
 
-    def __init__(self, interval):
+    def __init__(self, JOBS, interval):
+        self.JOBS = JOBS
         self.interval = interval
         self.cancel_future_calls = None
         self.call_repeatedly(self.interval)
@@ -92,7 +92,7 @@ class Janitor():
 
         def loop():
             while not stopped.wait(interval): # the first call is in `interval` secs
-                self.janitor_job()
+                self.janitor_job(self.JOBS)
 
         vsl.LOG.debug("Starting a janitor...")
         self.thread = Thread(target=loop).start()
@@ -113,13 +113,13 @@ class Janitor():
                 vsc.LOG.info("Janitor: Something went wrong while shutting down Thread #%d: %s" % (self.thread.ident, repr(err)))
 
     @staticmethod
-    def janitor_job():
+    def janitor_job(JOBS):
         """
         Checks periodically on the :py:data:`JOBS` list to see if there are any
         process that is finished and needs removing.
         """
 
-        global CTX, JOBS
+        CTX = get_mp_context()
 
         Ps = dict()
         for p in CTX.active_children():
@@ -180,7 +180,7 @@ class QueryInType(IntEnum):
     GENERATOR = 2
     LIST = 3
 
-def process(req, force_sync=False):
+def process(JOBS, req, force_sync=False):
     """
     Creates jobs (populating the :py:data:`JOBS` list), checks on cache and dispatches processing threads.
 
@@ -188,7 +188,6 @@ def process(req, force_sync=False):
     :type req: dict
     """
 
-    global N_REQUESTS, CTX, JOBS
     N_REQUESTS += 1
 
     if 'mode' not in req:
@@ -304,7 +303,7 @@ def process(req, force_sync=False):
         else:
             proc_target = process_async
 
-        p = CTX.Process(target=proc_target, args=(req, h, out_filename))
+        p = CTX.Process(target=proc_target, args=(JOBS, req, h, out_filename))
 
         p.start()
 
@@ -326,7 +325,7 @@ def process(req, force_sync=False):
             else:
                 return {'out': 'error', 'details': "Not sure what happened here... JOB=%s" % repr(j)}
 
-def cast_outfile(f, out_filename, req, h):
+def cast_outfile(JOB, f, out_filename, req, h):
 
     vsl.LOG.debug("[%s] Casting `%s` into `%s`" % (h, f, out_filename))
 
@@ -354,7 +353,7 @@ def cast_outfile(f, out_filename, req, h):
 
     return True
 
-def process_async(req, h, out_filename):
+def process_async(JOBS, req, h, out_filename):
     """
     This is the function that is threaded to run the core of the module. It dispatches
     calls to the appropriate modules, and deals with their cache.
@@ -387,8 +386,6 @@ def process_async(req, h, out_filename):
             file is accessed, the cache expiration is updated with the time-delta.
 
     """
-
-    global CTX, JOBS
 
     vsl.LOG.debug("[%s] Processing request %s." % (h, repr(req)))
 
@@ -598,7 +595,7 @@ def process_async(req, h, out_filename):
 #         else:
 #             return {'out': 'error', 'details': "Not sure what happened here... JOB=%s" % repr(j)}
 
-def multi_process_async(req, h, out_filename):
+def multi_process_async(JOBS, req, h, out_filename):
 
     vsl.LOG.debug("[%s] Starting multi_process_async..." % (h))
 
