@@ -46,8 +46,14 @@ import vt_server_common_tools as vsct
 import vt_server_modules as vsm
 
 import os, datetime, pickle, copy, traceback
+
+from dataclasses import dataclass
 # from multiprocessing import Process, Manager, active_children
 import multiprocessing as mp
+from multiprocessing.context import BaseContext
+from multiprocessing.managers import DictProxy, ValueProxy
+from multiprocessing.synchronize import Lock as MpLock
+
 from threading import Event, Thread
 import subprocess
 from enum import IntEnum
@@ -62,27 +68,43 @@ def get_mp_context():
         return mp.get_context("forkserver")
     return mp.get_context()  # Falls back to OS default (e.g., 'spawn' on Windows)
 
+@dataclass
+class BrainState:
+    ctx: BaseContext
+    manager: object
+    jobs: DictProxy
+    n_requests: ValueProxy
+    lock: MpLock
+    modules: dict
+
+    @classmethod
+    def from_context(cls, ctx: BaseContext) -> "BrainState":
+        manager = ctx.Manager()
+        return cls(
+            ctx=ctx,
+            manager=manager,
+            jobs=manager.dict(),
+            n_requests=manager.Value("i", 0),
+            lock=ctx.Lock(),
+        )
+
 def init_brain():
     global SUPPORTED_SOUND_EXTENSIONS
 
-    CTX = get_mp_context()
-
-    manager = CTX.Manager()
-    #: This is the list of current jobs (actually a managed dict).
-    JOBS = manager.dict()
-    N_REQUESTS = manager.Value('n_requests', 0) # This is just for information purposes.
+    ctx = get_mp_context()
+    vsl.LOG.info(f"Initialising VTServer Brain ({ctx.get_start_method()})...")
 
     SUPPORTED_SOUND_EXTENSIONS = [x.lower() for x in sf.available_formats().keys()]
 
-    return JOBS, N_REQUESTS
+    return BrainState.from_context(ctx)
 
 class Janitor():
     """
     The janitor periodically checks the job list to see if there are any finished jobs, and then gets rid of them.
     """
 
-    def __init__(self, JOBS, interval):
-        self.JOBS = JOBS
+    def __init__(self, brain, interval):
+        self.brain = brain
         self.interval = interval
         self.cancel_future_calls = None
         self.call_repeatedly(self.interval)
@@ -92,7 +114,7 @@ class Janitor():
 
         def loop():
             while not stopped.wait(interval): # the first call is in `interval` secs
-                self.janitor_job(self.JOBS)
+                self.janitor_job(self.brain)
 
         vsl.LOG.debug("Starting a janitor...")
         self.thread = Thread(target=loop).start()
@@ -113,35 +135,33 @@ class Janitor():
                 vsc.LOG.info("Janitor: Something went wrong while shutting down Thread #%d: %s" % (self.thread.ident, repr(err)))
 
     @staticmethod
-    def janitor_job(JOBS):
+    def janitor_job(brain):
         """
         Checks periodically on the :py:data:`JOBS` list to see if there are any
         process that is finished and needs removing.
         """
 
-        CTX = get_mp_context()
-
         Ps = dict()
-        for p in CTX.active_children():
+        for p in brain.ctx.active_children():
             Ps[p.pid] = p
 
-        vsl.LOG.debug("Janitor: Hi! this is the janitor, I will inspect %d jobs and %d process(es)." % (len(JOBS), len(Ps)))
+        vsl.LOG.debug("Janitor: Hi! this is the janitor, I will inspect %d jobs and %d process(es)." % (len(brain.jobs), len(Ps)))
 
         live_processes = 0
         removed_processes = 0
 
-        for k in list(JOBS.keys()):
-            if JOBS[k]['started_at'] + datetime.timedelta(minutes=10) > datetime.datetime.now():
+        for k in list(brain.jobs.keys()):
+            if brain.jobs[k]['started_at'] + datetime.timedelta(minutes=10) > datetime.datetime.now():
                 # Job is less than 10 min old, we skip
                 live_processes += 1
                 continue
-            elif JOBS[k]['finished']:
-                del JOBS[k]
+            elif brain.jobs[k]['finished']:
+                del brain.jobs[k]
                 removed_processes += 1
-            elif (JOBS[k]['pid'] is not None) and (JOBS[k]['pid'] not in Ps):
+            elif (brain.jobs[k]['pid'] is not None) and (brain.jobs[k]['pid'] not in Ps):
                 # None is for queries with sub-queries before the main stack is processed
                 vsl.LOG.info("Janitor: Job %s terminated without setting its `finished` status to True and is being deleted." % k)
-                del JOBS[k]
+                del brain.jobs[k]
                 removed_processes += 1
             else:
                 live_processes += 1
@@ -180,7 +200,7 @@ class QueryInType(IntEnum):
     GENERATOR = 2
     LIST = 3
 
-def process(JOBS, N_REQUESTS, MODULES, req, force_sync=False):
+def process(brain, req, force_sync=False):
     """
     Creates jobs (populating the :py:data:`JOBS` list), checks on cache and dispatches processing threads.
 
@@ -188,7 +208,8 @@ def process(JOBS, N_REQUESTS, MODULES, req, force_sync=False):
     :type req: dict
     """
 
-    N_REQUESTS.value += 1
+    with brain.lock:
+        brain.n_requests.value += 1
 
     if 'mode' not in req:
         req['mode'] = 'async'
@@ -241,7 +262,7 @@ def process(JOBS, N_REQUESTS, MODULES, req, force_sync=False):
             vsl.LOG.debug("File '%s' was requested but cannot be accessed." % req['file'])
             return {'out': 'error', 'details': "File '%s' cannot be accessed" % req['file']}
 
-        if os.path.splitext(req['file'])[1].strip('.').lower() not in SUPPORTED_SOUND_EXTENSIONS:
+        if (not os.path.isdir(req['file']) and (os.path.splitext(req['file'])[1].strip('.').lower() not in SUPPORTED_SOUND_EXTENSIONS):
             vsl.LOG.debug("Sound format not supported for '%s'." % (req['file']))
             return {'out': 'error', 'details': "Format of '%s' is not supported." % req['file']}
 
@@ -277,22 +298,22 @@ def process(JOBS, N_REQUESTS, MODULES, req, force_sync=False):
             vsl.LOG.warning("[%s] Something went wrong while updating the job-file associated with %s" % (h,out_filename))
         return {"out": "ok", "details": out_filename}
     else:
-        if h in JOBS:
+        if h in brain.jobs:
             # The job is already being processed
-            if JOBS[h]['finished']:
-                if JOBS[h]['out']!='ok':
-                    return {"out": JOBS[h]['out'], "details": JOBS[h]['details']}
+            if brain.jobs[h]['finished']:
+                if brain.jobs[h]['out']!='ok':
+                    return {"out": brain.jobs[h]['out'], "details": brain.jobs[h]['details']}
                 else:
                     # Job is marked finished and ok, but cache couldn't be accessed, we need to regenerate it
-                    vsl.LOG.info("[%s] Found job in JOBS, started at %s, marked finished and ok, but cache (%s) couldn't be accessed, we need to regenerate it" % (h, JOBS[h]['started_at'].strftime("%m/%d/%Y, %H:%M:%S"), out_filename))
-                    JOBS.pop(h)
+                    vsl.LOG.info("[%s] Found job in JOBS, started at %s, marked finished and ok, but cache (%s) couldn't be accessed, we need to regenerate it" % (h, brain.jobs[h]['started_at'].strftime("%m/%d/%Y, %H:%M:%S"), out_filename))
+                    brain.jobs.pop(h)
             else:
-                vsl.LOG.debug('[%s] Found job in JOBS, started at %s, not finished yet' % (h ,JOBS[h]['started_at'].strftime("%m/%d/%Y, %H:%M:%S")));
-                return {"out": "wait", "details": "Job started at %s" % JOBS[h]['started_at'].strftime("%m/%d/%Y, %H:%M:%S")}
+                vsl.LOG.debug('[%s] Found job in JOBS, started at %s, not finished yet' % (h ,brain.jobs[h]['started_at'].strftime("%m/%d/%Y, %H:%M:%S")));
+                return {"out": "wait", "details": "Job started at %s" % brain.jobs[h]['started_at'].strftime("%m/%d/%Y, %H:%M:%S")}
 
         vsl.LOG.debug("[%s] Adding job to the JOBS list." % h)
 
-        JOBS[h] = {'finished': False, 'started_at': datetime.datetime.now(), 'pid': None}
+        brain.jobs[h] = {'finished': False, 'started_at': datetime.datetime.now(), 'pid': None}
 
         # if req['in_type'] == QueryInType.QUERY:
         #     vsl.LOG.debug("[%s] Starting sub-query process." % (h))
@@ -303,30 +324,29 @@ def process(JOBS, N_REQUESTS, MODULES, req, force_sync=False):
         else:
             proc_target = process_async
 
-        CTX = get_mp_context()
-        p = CTX.Process(target=proc_target, args=(JOBS, N_REQUESTS, MODULES, req, h, out_filename))
+        p = brain.ctx.Process(target=proc_target, args=(brain, req, h, out_filename))
 
         p.start()
 
-        j = JOBS[h]
+        j = brain.jobs[h]
         j['pid'] = p.pid
-        JOBS[h] = j
+        brain.jobs[h] = j
 
         vsl.LOG.debug("[%s] Job is running in process %d." % (h, p.pid))
 
         if req['mode']=='async' and not force_sync:
-            return {"out": "wait", "details": "Job started at %s" % JOBS[h]['started_at'].strftime("%m/%d/%Y, %H:%M:%S")}
+            return {"out": "wait", "details": "Job started at %s" % brain.jobs[h]['started_at'].strftime("%m/%d/%Y, %H:%M:%S")}
         elif req['mode']=='sync' or force_sync:
             p.join()
-            j = JOBS[h]
+            j = brain.jobs[h]
             if 'out' in j:
                 output = {"out": j['out'], "details": j['details']}
-                JOBS.pop(h)
+                brain.jobs.pop(h)
                 return output
             else:
                 return {'out': 'error', 'details': "Not sure what happened here... JOB=%s" % repr(j)}
 
-def cast_outfile(JOBS, f, out_filename, req, h):
+def cast_outfile(brain, f, out_filename, req, h):
 
     vsl.LOG.debug("[%s] Casting `%s` into `%s`" % (h, f, out_filename))
 
@@ -340,11 +360,11 @@ def cast_outfile(JOBS, f, out_filename, req, h):
                 vsct.job_file(out_filename, [f], req['cache'], req['stack'])
             except Exception as err:
                 err_msg = "Encoding of '%s' to format '%s' failed with error: %s, %s" % (f, req['format'], err, err.output.decode('utf-8'))
-                j = JOBS[h]
+                j = brain.jobs[h]
                 j['out'] = 'error'
                 j['details'] = err_msg
                 j['finished'] = True
-                JOBS[h] = j
+                brain.jobs[h] = j
                 vsl.LOG.critical(err_msg)
                 return False
         else:
@@ -354,7 +374,7 @@ def cast_outfile(JOBS, f, out_filename, req, h):
 
     return True
 
-def process_async(JOBS, N_REQUESTS, MODULES, req, h, out_filename):
+def process_async(brain, req, h, out_filename):
     """
     This is the function that is threaded to run the core of the module. It dispatches
     calls to the appropriate modules, and deals with their cache.
@@ -390,7 +410,7 @@ def process_async(JOBS, N_REQUESTS, MODULES, req, h, out_filename):
 
     vsl.LOG.debug("[%s] Processing request %s." % (h, repr(req)))
 
-    j = JOBS[h]
+    j = brain.jobs[h]
 
     # TODO: handle generators for file
     if req['in_type'] == QueryInType.FILE:
@@ -399,23 +419,23 @@ def process_async(JOBS, N_REQUESTS, MODULES, req, h, out_filename):
         r = req['file']
         r['format'] = vsc.CONFIG['cacheformat']
         r['format_options'] = vsc.CONFIG['cacheformatoptions']
-        o = process(JOBS, N_REQUESTS, MODULES, r, force_sync=True)
+        o = process(brain, r, force_sync=True)
         if o['out']=='error':
-            j = JOBS[h]
+            j = brain.jobs[h]
             j['out'] = 'error'
             j['details'] = o['details']
             j['finished'] = True
-            JOBS[h] = j
+            brain.jobs[h] = j
             vsl.LOG.debug("[%s] There was an error while processing the subquery: %s" % (h, j['details']))
             return
         else:
             f = o['details']
     elif req['in_type'] == QueryInType.GENERATOR:
-        j = JOBS[h]
+        j = brain.jobs[h]
         j['out'] = 'error'
         j['details'] = "Generators are not supported yet (%s)." % req['file']
         j['finished'] = True
-        JOBS[h] = j
+        brain.jobs[h] = j
         vsl.LOG.debug("[%s] %s" % (h, j['details']))
         return
 
@@ -430,50 +450,50 @@ def process_async(JOBS, N_REQUESTS, MODULES, req, h, out_filename):
 
         if 'module' not in m:
             err_msg = "Item %d of the stack does not have a 'module' defined: %s" % (i, repr(m))
-            j = JOBS[h]
+            j = brain.jobs[h]
             j['out'] = 'error'
             j['details'] = err_msg
             j['finished'] = True
-            JOBS[h] = j
+            brain.jobs[h] = j
             vsl.LOG.critical(err_msg)
             return
 
         vsl.LOG.debug("[%s] Doing module '%s'" % (h, m['module']))
-        if m['module'] in MODULES:
+        if m['module'] in brain.modules:
             try:
-                f = process_module(JOBS, N_REQUESTS, MODULES, f, m, req['format'], req['cache'])
+                f = process_module(brain, f, m, req['format'], req['cache'])
                 vsl.LOG.debug("[%s] Done with module '%s'" % (h, m['module']))
 
             except Exception as err:
                 #err_msg = "Something went wrong while running module '%s' on file '%s': %s" % (m['module'], f, repr(err))
                 err_msg = "Something went wrong while running module '%s' on file '%s': %s" % (m['module'], f, traceback.format_exc())
-                j = JOBS[h]
+                j = brain.jobs[h]
                 j['out'] = 'error'
                 j['details'] = err_msg
                 j['finished'] = True
-                JOBS[h] = j
+                brain.jobs[h] = j
                 vsl.LOG.critical(err_msg)
                 return
         else:
             err_msg = "Calling unknown module '%s' while processing '%s'." % (m['module'], f)
-            j = JOBS[h]
+            j = brain.jobs[h]
             j['out'] = 'error'
             j['details'] = err_msg
             j['finished'] = True
-            JOBS[h] = j
+            brain.jobs[h] = j
             vsl.LOG.critical(err_msg)
             return
 
-    if cast_outfile(JOBS, f, out_filename, req, h):
-        j = JOBS[h]
+    if cast_outfile(brain, f, out_filename, req, h):
+        j = brain.jobs[h]
         j['out'] = 'ok'
         j['details'] = out_filename
         j['finished'] = True
-        JOBS[h] = j
+        brain.jobs[h] = j
 
         vsl.LOG.debug("[%s] Finished with processing the stack." % (h))
 
-def multi_process_async(JOBS, N_REQUESTS, MODULES, req, h, out_filename):
+def multi_process_async(brain, req, h, out_filename):
 
     vsl.LOG.debug("[%s] Starting multi_process_async..." % (h))
 
@@ -486,7 +506,7 @@ def multi_process_async(JOBS, N_REQUESTS, MODULES, req, h, out_filename):
     if not os.path.exists(concatenated_path):
         os.makedirs(concatenated_path)
 
-    j = JOBS[h]
+    j = brain.jobs[h]
 
     if os.access(concatenated_filename, os.R_OK):
         # The file already exists and is accessible, we skip creation
@@ -500,15 +520,15 @@ def multi_process_async(JOBS, N_REQUESTS, MODULES, req, h, out_filename):
                 r = f
                 r['format'] = vsc.CONFIG['cacheformat']
                 r['format_options'] = vsc.CONFIG['cacheformatoptions']
-                o.append(process(JOBS, N_REQUESTS, MODULES, r, True))
+                o.append(process(brain, r, True))
             elif isinstance(f, str): # This is a file
                 o.append( {'out': 'ok', 'details': f} )
             else:
-                j = JOBS[h]
+                j = brain.jobs[h]
                 j['out'] = 'error'
                 j['details'] = "Element %d of multi-query is of unhandled type (%s)." % (i, type(f))
                 j['finished'] = True
-                JOBS[h] = j
+                brain.jobs[h] = j
                 vsl.LOG.debug("[%s] Element %d of multi-query is of unhandled type (%s)." % (h, i, type(f)))
                 return
 
@@ -551,11 +571,11 @@ def multi_process_async(JOBS, N_REQUESTS, MODULES, req, h, out_filename):
                 except Exception as e:
                     err = "Error while reading %s...\n%s" % (oj['details'],e)
                     vsl.LOG.debug("[%s] %s" % (h, err))
-                    j = JOBS[h]
+                    j = brain.jobs[h]
                     j['out'] = 'error'
                     j['details'] = err
                     j['finished'] = True
-                    JOBS[h] = j
+                    brain.jobs[h] = j
                     vsl.LOG.debug("[%s] Job is done!" % (h))
                     return
 
@@ -564,11 +584,11 @@ def multi_process_async(JOBS, N_REQUESTS, MODULES, req, h, out_filename):
                     fs_y = fs
                 else:
                     if fs!=fs_y:
-                        j = JOBS[h]
+                        j = brain.jobs[h]
                         j['out'] = 'error'
                         j['details'] = 'Mismatching sampling frequencies between ['+oj['details']+'] and ['+(", ".join([x['details'] for x in o if x['details']!=oj['details']]))+'])'
                         j['finished'] = True
-                        JOBS[h] = j
+                        brain.jobs[h] = j
                         vsl.LOG.debug("[%s] File `%s` has a mismatching sampling frequency (%d instead of %d)..." % (h, oj['details'], fs, fs_y))
                         return
 
@@ -578,39 +598,39 @@ def multi_process_async(JOBS, N_REQUESTS, MODULES, req, h, out_filename):
             sf.write(concatenated_filename, y, fs_y)
 
         else:
-            j = JOBS[h]
+            j = brain.jobs[h]
             j['out'] = 'error'
             j['details'] = "There was an error when processing one of the subqueries."
             j['finished'] = True
-            JOBS[h] = j
+            brain.jobs[h] = j
             vsl.LOG.debug("[%s] There was an error when processing one of the subqueries." % (h))
             return
 
 
     r = req.copy()
     r['file'] = concatenated_filename
-    o = process(JOBS, N_REQUESTS, MODULES, r, True)
+    o = process(brain, r, True)
 
     if o['out']!='ok':
-        j = JOBS[h]
+        j = brain.jobs[h]
         j['out'] = o['out']
         j['details'] = o['details']
         j['finished'] = True
-        JOBS[h] = j
+        brain.jobs[h] = j
         vsl.LOG.debug("[%s] Multi-job failed on concatenated file!" % (h))
         return
 
-    if cast_outfile(JOBS, o['details'], out_filename, req, h):
-        j = JOBS[h]
+    if cast_outfile(brain, o['details'], out_filename, req, h):
+        j = brain.jobs[h]
         j['out'] = 'ok'
         j['details'] = out_filename
         j['finished'] = True
-        JOBS[h] = j
+        brain.jobs[h] = j
 
         vsl.LOG.debug("[%s] Multi-job is done!" % (h))
 
 
-def process_module(JOBS, N_REQUESTS, MODULES, f, m, format, cache=None):
+def process_module(brain, f, m, format, cache=None):
     """
     Applying a single module and managing the job-file.
 
@@ -649,7 +669,7 @@ def process_module(JOBS, N_REQUESTS, MODULES, f, m, format, cache=None):
             # We run the query first and substitute the file with the result
             q = copy.deepcopy(m['file'])
             q['mode'] = 'sync'
-            res = process(JOBS, N_REQUESTS, MODULES, q)
+            res = process(brain, q)
             if res['out']=='ok':
                 m['file'] = res['details']
             else:
@@ -658,12 +678,12 @@ def process_module(JOBS, N_REQUESTS, MODULES, f, m, format, cache=None):
         # Calling the right module
         source_files = list()
 
-        if MODULES[m['module']].type == 'modifier':
-            o = MODULES[m['module']](f, m, cache_filename)
+        if brain.modules[m['module']].type == 'modifier':
+            o = brain.modules[m['module']](f, m, cache_filename)
             source_files = [f]
 
-        elif MODULES[m['module']].type == 'generator':
-            o, sources_files = MODULES[m['module']](f, m, cache_filename)
+        elif brain.modules[m['module']].type == 'generator':
+            o, sources_files = brain.modules[m['module']](f, m, cache_filename)
             if sources_files is None:
                 sources_files = []
 
@@ -706,10 +726,10 @@ if __name__=="__main__":
     # Testing some stuff
     r1 = {'file': "test/Man480.wav", 'stack': [{'module': 'P1', 'params': [1, 123.321321, 65461, 12.0]}, {'module': 'P2'}], 'mode': 'hash'}
 
-    JOBS, N_REQUESTS = init_brain()
+    brain = init_brain()
     MODULES = vsm.MODULES
 
-    print(process(JOBS, N_REQUESTS, MODULES, r1))
+    print(process(brain, r1))
 
     JOB_JANITOR.kill()
 

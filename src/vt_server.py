@@ -107,10 +107,10 @@ class VTHandler(socketserver.StreamRequestHandler):
             req = json.loads(self.data.decode('utf-8'))
             if req['action']=='status':
                 msg['out'] = 'ok'
-                msg['details'] = 'We have processed %d requests since startup and there are now %d jobs in the JOBS list.' % (self.server.N_REQUESTS.value, len(self.server.JOBS))
+                msg['details'] = 'We have processed %d requests since startup and there are now %d jobs in the JOBS list.' % (self.server.brain.n_requests.value, len(self.server.brain.jobs))
                 vsl.LOG.debug("This is the status: {}.".format(msg['details']))
             elif req['action']=='process':
-                msg = vt_server_brain.process(self.server.JOBS, self.server.N_REQUESTS, self.server.MODULES, req)
+                msg = vt_server_brain.process(self.server.brain, req)
             else:
                 vsl.LOG.debug("Got a request with wrong 'action' field.")
                 msg['out'] = 'error'
@@ -130,13 +130,12 @@ class VTServer(socketserver.ThreadingTCPServer):
 
     def server_activate(self):
 
+        self.brain = vt_server_brain.init_brain()
         vsm.discover_modules()
-        self.MODULES = vsm.MODULES
-
-        self.JOBS, self.N_REQUESTS = vt_server_brain.init_brain()
+        self.brain.modules = vsm.MODULES
 
         # Instanciating the janitor for periodic 400s check
-        vt_server_brain.JOB_JANITOR = vt_server_brain.Janitor(self.JOBS, 400)
+        vt_server_brain.JOB_JANITOR = vt_server_brain.Janitor(self.brain, 400)
 
         super().server_activate()
 
