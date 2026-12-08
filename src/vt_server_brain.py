@@ -741,7 +741,7 @@ def process_module(brain, f, m, format, cache=None):
                 raise Exception(res['details'])
 
         # Calling the right module
-         source_files = list()
+        source_files = list()
 
         if brain.modules[m['module']].type == 'modifier':
             o = brain.modules[m['module']](f, m, cache_filename, brain)
