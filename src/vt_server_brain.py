@@ -745,12 +745,12 @@ def process_module(brain, f, m, format, cache=None):
 
         if brain.modules[m['module']].type == 'modifier':
             o = brain.modules[m['module']](f, m, cache_filename, brain)
-             source_files = [f]
+            source_files = [f]
 
         elif brain.modules[m['module']].type == 'generator':
             o,  source_files = brain.modules[m['module']](f, m, cache_filename, brain)
             if  source_files is None:
-                 source_files = []
+                source_files = []
 
         if 'file' in m:
             source_files.append(m['file'])
