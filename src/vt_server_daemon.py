@@ -10,5 +10,5 @@ from daemonize import Daemonize
 
 pid = "/var/run/VTServer.pid"
 
-daemon = Daemonize(app="VTServer", pid=pid, action=vt_server.main)
+daemon = Daemonize(app="VTServer", pid=pid, action=main)
 daemon.start()

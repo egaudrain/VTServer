@@ -154,11 +154,11 @@ def process_mixin(in_filename, m, out_filename, brain=None):
         B = vsct.resample(B, fs/fs_B)
 
     # Normalizing the shape
-    n  = max(len(A.shape), len(B.shape))
-    if len(A.shape)!=n:
-        A = np.tile(A, (1, np.ceil(n/A.shape[1])))[:,0:n]
-    if len(B.shape)!=n:
-        B = np.tile(B, (1, np.ceil(n/B.shape[1])))[:,0:n]
+    n = max(A.shape[1], B.shape[1])
+    if A.shape[1] != n:
+        A = np.tile(A, (1, int(np.ceil(n/A.shape[1]))))[:,0:n]
+    if B.shape[1] != n:
+        B = np.tile(B, (1, int(np.ceil(n/B.shape[1]))))[:,0:n]
 
     # Adding padding
     A = np.concatenate((np.zeros((int(m['pad'][0]*fs), A.shape[1])), A, np.zeros((int(m['pad'][1]*fs), A.shape[1]))), axis=0)
@@ -254,19 +254,25 @@ def process_slice(in_filename, m, out_filename, brain=None):
 
     x, fs = sf.read(in_filename, always_2d=True)
 
+    n = x.shape[0]
+    if m['start'] < 0:
+        raise ValueError("[slice] 'start' cannot be negative (%f s)" % m['start'])
+
     i1 = round(fs*m['start'])
-    if m['end']==0:
-        i2 = x.shape[0]
-    else:
+    if m['end'] == 0:
+        i2 = n
+    elif m['end'] > 0:
         i2 = round(fs*m['end'])+1
+    else:
+        i2 = n + round(fs*m['end'])+1
 
-    if (i2>0 and i1>=i2) or (i2<0 and i1>=x.shape[0]-i2):
-            raise ValueError("'start' (%f s, i=%d) cannot be larger than 'end' (%f s, i=%d)" % (m['start'], i1, m['end'], i2))
+    if i2 <= i1:
+        raise ValueError("[slice] Empty selection: start=%f s, end=%f s, file duration=%f s" % (m['start'], m['end'], n/fs))
 
-    if i2>=x.shape[0]:
-        x = np.pad(x, ((0, i2-x.shape[0]), (0,0)))
+    if i2 > n:
+        x = np.pad(x, ((0, i2-n), (0,0)))
 
-    x = x[i1:i2,]
+    x = x[i1:i2, :]
 
     sf.write(out_filename, x, fs)
 
@@ -294,6 +300,8 @@ def process_ramp(in_filename, m, out_filename, brain=None):
         dur = [m['duration']]*2
     elif type(m['duration']) != type([]):
         raise ValueError("[ramp] Duration must be number or a list (%s given)." % repr(m['duration']))
+    else:
+        dur = m['duration']
 
     if 'shape' not in m:
         m['shape'] = 'linear'

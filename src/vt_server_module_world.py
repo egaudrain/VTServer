@@ -152,8 +152,9 @@ def parse_arguments(m):
 
     return m
 
+MAX_LOCK_WAIT = 120
 
-def process_world(in_filename, m, out_filename, brain=None):
+def process_world(in_filename, m, out_filename, brain=None, deadline=None):
     """
     Processes the file **in_filename** according to parameters **m**, and stores results in **out_filename**.
 
@@ -171,8 +172,8 @@ def process_world(in_filename, m, out_filename, brain=None):
     Just to be clear, these parameters must be keys of the dictionary **m**.
     """
 
-    # created_files = list()
-    # used_files    = list()
+    if deadline is None:
+        deadline = time.monotonic() + MAX_LOCK_WAIT
 
     # Analysis
     dat_folder   = os.path.join(vsc.CONFIG['cachefolder'], m['module'])
@@ -231,8 +232,10 @@ def process_world(in_filename, m, out_filename, brain=None):
 
         except portalocker.exceptions.AlreadyLocked:
             # Another process is already making the analysis, we wait for it to be finished
+            if time.monotonic() > deadline:
+                raise TimeoutError("[world] Gave up waiting for the analysis file '%s'." % dat_filename)
             vsl.LOG.info("[world (v%s)] Another process is already making the analysis file '%s'. We wait." % (pyworld.__version__, dat_filename))
-            process_world(in_filename, m, out_filename, brain)
+            return process_world(in_filename, m, out_filename, brain, deadline)
 
         # created_files.append(dat_filename)
 
@@ -256,7 +259,8 @@ def process_world(in_filename, m, out_filename, brain=None):
                 m_f0 = np.exp(np.mean(np.log(f0[f0!=0])))
                 new_f0 = f0 / m_f0 * m['f0']['v']
             else:
-                new_f0 = f0 + m['f0']['v']
+                new_f0 = f0
+                new_f0[f0!=0] += m['f0']['v']
         elif m['f0']['u']=='st':
             new_f0 = f0 * 2**(m['f0']['v']/12)
 
@@ -404,7 +408,7 @@ class Fast2DInterp():
 
             if self.ofrv is not None:
                 xx, yy = np.meshgrid(x, y, indexing='ij')
-                
+
                 s = np.logical_and(self.is_in_range(xx, self.x_range), self.is_in_range(yy, self.y_range))
                 o[s] = self.ofrv
 

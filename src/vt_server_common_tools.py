@@ -90,7 +90,7 @@ def resample(x, ratio, method=None):
     elif method=='samplerate-fast':
         return samplerate.resample(x, ratio, 'sinc_fastest')
     elif method=='scipy':
-        return sg.resample(x, int(y.shape[0]*ratio))
+        return sg.resample(x, int(x.shape[0]*ratio))
 
 
 def rms(x):

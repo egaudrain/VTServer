@@ -46,6 +46,7 @@ import vt_server_common_tools as vsct
 import vt_server_modules as vsm
 
 import os, datetime, pickle, copy, traceback
+import time
 
 from dataclasses import dataclass
 # from multiprocessing import Process, Manager, active_children
@@ -61,8 +62,6 @@ from enum import IntEnum
 import soundfile as sf
 import numpy as np
 
-SUPPORTED_SOUND_EXTENSIONS = []
-
 def get_mp_context():
     if "forkserver" in mp.get_all_start_methods():
         return mp.get_context("forkserver")
@@ -75,27 +74,27 @@ class BrainState:
     n_requests: ValueProxy
     lock: MpLock
     modules: dict
+    supported_sound_extensions: list
 
     @classmethod
-    def from_context(cls, ctx: BaseContext) -> "BrainState":
+    def from_context(cls, ctx: BaseContext, supported_sound_extensions: list) -> "BrainState":
         manager = ctx.Manager()
         return cls(
             ctx=ctx,
             jobs=manager.dict(),
             n_requests=manager.Value("i", 0),
             lock=ctx.Lock(),
-            modules={}
+            modules={},
+            supported_sound_extensions=supported_sound_extensions
         )
 
 def init_brain():
-    global SUPPORTED_SOUND_EXTENSIONS
-
     ctx = get_mp_context()
     vsl.LOG.info(f"Initialising VTServer Brain ({ctx.get_start_method()})...")
 
-    SUPPORTED_SOUND_EXTENSIONS = [x.lower() for x in sf.available_formats().keys()]
+    supported_sound_extensions = [x.lower() for x in sf.available_formats().keys()]
 
-    return BrainState.from_context(ctx)
+    return BrainState.from_context(ctx, supported_sound_extensions)
 
 class Janitor():
     """
@@ -233,7 +232,9 @@ def process(brain, req, force_sync=False):
     if 'cache' not in req:
         req['cache'] = 730
 
-    if req['cache'] is False:
+    if req['cache'] is True or req['cache'] is None:
+        req['cache'] = None
+    elif req['cache'] is False:
         req['cache'] = (datetime.datetime.now() + datetime.timedelta(hours=1), 1)
     elif isinstance(req['cache'], (int, float)) and req['cache']>=0:
         req['cache'] = (datetime.datetime.now() + datetime.timedelta(hours=req['cache']), req['cache'])
@@ -264,7 +265,7 @@ def process(brain, req, force_sync=False):
             vsl.LOG.debug("File '%s' was requested but cannot be accessed." % req['file'])
             return {'out': 'error', 'details': "File '%s' cannot be accessed" % req['file']}
 
-        if (not os.path.isdir(req['file'])) and (os.path.splitext(req['file'])[1].strip('.').lower() not in SUPPORTED_SOUND_EXTENSIONS):
+        if (not os.path.isdir(req['file'])) and (os.path.splitext(req['file'])[1].strip('.').lower() not in brain.supported_sound_extensions):
             vsl.LOG.debug("Sound format not supported for '%s'." % (req['file']))
             return {'out': 'error', 'details': "Format of '%s' is not supported." % req['file']}
 
@@ -281,26 +282,31 @@ def process(brain, req, force_sync=False):
     out_path = os.path.join(os.path.abspath(vsc.CONFIG['cachefolder']), h[0])
     out_filename = os.path.join(out_path, h+"."+req['format'])
 
-    # First we check if we have this job in the job-list
-    if h in brain.jobs:
-        # The job is already being processed
-        if brain.jobs[h]['finished']:
-            if brain.jobs[h]['out']!='ok':
-                return {"out": brain.jobs[h]['out'], "details": brain.jobs[h]['details']}
-            elif os.access(out_filename, os.R_OK):
-                # Job is marked finished and ok, but cache couldn't be accessed, we need to regenerate it
-                vsl.LOG.debug("[%s] Found %s in cache. Done." % (h, out_filename))
-                try:
-                    vsct.update_job_file(out_filename)
-                except:
-                    vsl.LOG.warning("[%s] Something went wrong while updating the job-file associated with %s" % (h,out_filename))
-                return {"out": "ok", "details": out_filename}
-            else:
-                vsl.LOG.info("[%s] Found job in JOBS, started at %s, marked finished and ok, but cache (%s) couldn't be accessed, we need to regenerate it" % (h, brain.jobs[h]['started_at'].strftime("%m/%d/%Y, %H:%M:%S"), out_filename))
-                brain.jobs.pop(h)
-        else:
-            vsl.LOG.debug('[%s] Found job in JOBS, started at %s, not finished yet' % (h ,brain.jobs[h]['started_at'].strftime("%m/%d/%Y, %H:%M:%S")));
-            return {"out": "wait", "details": "Job started at %s" % brain.jobs[h]['started_at'].strftime("%m/%d/%Y, %H:%M:%S")}
+
+    # First we check if we have this job in the job-list.
+    # A caller that needs the result now waits while an identical job is running.
+    sync = force_sync or req['mode']=='sync'
+    deadline = time.monotonic() + 600
+    job = brain.jobs.get(h)
+    while sync and job is not None and not job['finished']:
+        if time.monotonic() > deadline:
+            return {'out': 'error', 'details': "Timed out waiting for job %s" % h}
+        time.sleep(0.02)
+        job = brain.jobs.get(h)
+
+    if job is not None:
+        if not job['finished']:
+            return {"out": "wait", "details": "Job started at %s" % job['started_at'].strftime("%m/%d/%Y, %H:%M:%S")}
+        if job['out']!='ok':
+            return {"out": job['out'], "details": job['details']}
+        if os.access(out_filename, os.R_OK):
+            try:
+                vsct.update_job_file(out_filename)
+            except Exception:
+                vsl.LOG.warning("[%s] Something went wrong while updating the job-file associated with %s" % (h,out_filename))
+            return {"out": "ok", "details": out_filename}
+        # Marked ok but the file is gone: regenerate it
+        brain.jobs.pop(h, None)
 
     # If the job was finished, it could be that it's been removed from the job list already, we then check if the file was created already
     elif os.access(out_filename, os.R_OK):
@@ -388,9 +394,20 @@ def cast_outfile(brain, f, out_filename, req, h):
                 vsl.LOG.critical(err_msg)
                 return False
         else:
-            x, fs = sf.read(f)
-            sf.write(out_filename, x, fs)
-            vsct.job_file(out_filename, [f], req['cache'], req['stack'])
+            try:
+                x, fs = sf.read(f)
+                sf.write(out_filename, x, fs)
+                vsct.job_file(out_filename, [f], req['cache'], req['stack'])
+            except Exception as err:
+                err_msg = "Saving of '%s' to '%s' failed with error: %s, %s" % (f, out_filename, err, err.output.decode('utf-8'))
+                with brain.lock:
+                    j = brain.jobs[h]
+                    j['out'] = 'error'
+                    j['details'] = err_msg
+                    j['finished'] = True
+                    brain.jobs[h] = j
+                vsl.LOG.critical(err_msg)
+                return False
 
     vsl.LOG.debug("[%s] Casting `%s` into `%s` was successful." % (h, f, out_filename))
 
@@ -656,6 +673,8 @@ def process_module(brain, f, m, format, cache=None):
     hm = vsct.signature((os.path.abspath(f), m))
     hm_job = m['module']+'/'+hm
 
+    m = copy.deepcopy(m)
+
     with brain.lock:
         if hm_job in brain.jobs:
             j = brain.jobs[hm_job]
@@ -722,16 +741,16 @@ def process_module(brain, f, m, format, cache=None):
                 raise Exception(res['details'])
 
         # Calling the right module
-        source_files = list()
+         source_files = list()
 
         if brain.modules[m['module']].type == 'modifier':
             o = brain.modules[m['module']](f, m, cache_filename, brain)
-            source_files = [f]
+             source_files = [f]
 
         elif brain.modules[m['module']].type == 'generator':
-            o, sources_files = brain.modules[m['module']](f, m, cache_filename, brain)
-            if sources_files is None:
-                sources_files = []
+            o,  source_files = brain.modules[m['module']](f, m, cache_filename, brain)
+            if  source_files is None:
+                 source_files = []
 
         if 'file' in m:
             source_files.append(m['file'])

@@ -591,7 +591,8 @@ def process_vocoder(in_filename, m, out_filename, brain=None):
                 x_band[i_band] = s_filter(m['synthesis_filters']['filters'][i_band], x_band[i_band])
 
             # Restoring RMS:
-            x_band[i_band] = x_band[i_band] / vsct.rms(x_band[i_band]) * x_band_rms[i_band]
+            if vsct.rms(x_band[i_band])!=0:
+                x_band[i_band] = x_band[i_band] / vsct.rms(x_band[i_band]) * x_band_rms[i_band]
 
             y[:,i_channel] += x_band[i_band]
 
