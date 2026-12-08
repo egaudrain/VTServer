@@ -748,7 +748,7 @@ def process_module(brain, f, m, format, cache=None):
             source_files = [f]
 
         elif brain.modules[m['module']].type == 'generator':
-            o,  source_files = brain.modules[m['module']](f, m, cache_filename, brain)
+            o, source_files = brain.modules[m['module']](f, m, cache_filename, brain)
             if  source_files is None:
                 source_files = []
 
