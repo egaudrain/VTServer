@@ -119,11 +119,20 @@ MODULE_TYPE = 'generator'
 
 cache_expiration = 720 # hours
 
+def is_inside(path, folder):
+    path, folder = os.path.realpath(path), os.path.realpath(folder)
+    return os.path.commonpath([path, folder]) == folder
+
+def check_relative(name, folder):
+    if os.path.isabs(name) or '..' in name.split(os.path.sep):
+        raise ValueError("[gibberish] It is not allowed to look outside of '%s' ('%s')" % (folder, name))
+
 def get_file_list_from_array(file_array, folder):
     lst = list()
     for f in file_array:
-        if '..'+os.path.sep in f:
-            raise ValueError("[gibberish] It is not allowed to look outside of '%s' ('%s')" % (folder, f))
+        # if '..'+os.path.sep in f:
+        #     raise ValueError("[gibberish] It is not allowed to look outside of '%s' ('%s')" % (folder, f))
+        check_relative(f, folder)
         lst.append(os.path.join(folder, f))
         if not os.path.exists(lst[-1]):
             raise ValueError("[gibberish] The specified file does not exist: '%s'" % lst[-1])
@@ -149,8 +158,9 @@ def get_file_list_from_shell_pattern(patterns, folder):
 
     incl_lst = list()
     for ip in patterns['include']:
-        if '..'+os.path.sep in ip:
-            raise ValueError("[gibberish] It is not allowed to look outside of '%s' ('%s')" % (folder, ip))
+        # if '..'+os.path.sep in ip:
+        #     raise ValueError("[gibberish] It is not allowed to look outside of '%s' ('%s')" % (folder, ip))
+        check_relative(ip, folder)
         incl_lst.extend( glob(os.path.join(folder,ip)) )
     lst = list()
     for f in incl_lst:
@@ -254,9 +264,13 @@ def process_gibberish(in_filename, m, out_filename, brain):
 
     if len(lst)==0:
         raise ValueError("[gibberish] The provided query does not match any file in `%s`: %s" % (folder, repr(m)))
-    else:
-        # We want to make sure files are always listed in the same order, independtly from the system
-        lst.sort()
+    
+    # We want to make sure files are always listed in the same order, independtly from the system
+    lst.sort()
+
+    for f in lst:
+        if not is_inside(f, folder):
+            raise ValueError("[gibberish] '%s' is outside of '%s'" % (f, folder))
 
     masker_struct = []
     masker = np.array([])
